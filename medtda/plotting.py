@@ -137,7 +137,7 @@ def plot_persistence_diagram(
     if show_diagonal:
         non_empty = [d for d in diagrams if d.size > 0]
         if non_empty:
-            min_birth = min(np.min(d[:, 0]) for d in non_empty)
+            min_birth: float = float(min(np.min(d[:, 0]) for d in non_empty))
             max_val = max(np.max(d) for d in non_empty) * 1.1
             ax.plot([min_birth, max_val], [min_birth, max_val], 'k--', lw=1)
     
@@ -378,7 +378,7 @@ def _plot_vectorization_curve(
             ax.fill_between(x_values, curve_values, color=color_palette[dim], alpha=0.3)
     
     # Labels and styling
-    ax.set_title(title)
+    ax.set_title(title if title is not None else '')
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)
     ax.grid(True)
@@ -751,8 +751,8 @@ def plot_landscape(
     )
     
     # Determine filtration range for x-axis
-    min_val = np.min(barcode)
-    max_val = np.max(barcode)
+    min_val: float = float(np.min(barcode))
+    max_val: float = float(np.max(barcode))
     x_values = np.linspace(min_val, max_val, resolution)
     
     # Plot each landscape with region overlays

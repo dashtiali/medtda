@@ -272,7 +272,7 @@ class BarcodeExtractor:
         self,
         image: Union[str, Path, np.ndarray],
         mask: Optional[Union[str, Path, np.ndarray]] = None,
-        label: Optional[int] = _UNSET
+        label: Optional[int] = _UNSET # type: ignore[assignment]
     ) -> Dict[str, np.ndarray]:
         """
         Execute barcode extraction pipeline.

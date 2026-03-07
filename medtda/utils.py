@@ -6,7 +6,7 @@ and other common operations.
 """
 
 import numpy as np
-from typing import Union, Tuple, Optional
+from typing import Union, Tuple, Optional, List
 
 try:
     import SimpleITK as sitk
@@ -254,8 +254,8 @@ def normalize_image(
             values = clipped_image.ravel()
 
     if method == 'minmax':
-        min_val = np.min(values)
-        max_val = np.max(values)
+        min_val: float = float(np.min(values))
+        max_val: float = float(np.max(values))
         if max_val - min_val == 0:
             return np.zeros_like(image_array)
         normalized = (clipped_image - min_val) / (max_val - min_val)
@@ -518,12 +518,12 @@ def crop_to_roi(
     
     # Add padding
     ndim = image.ndim
-    bbox = []
+    slices: List[slice] = []
     for i in range(ndim):
         start = max(0, mins[i] - padding)
         end = min(image.shape[i], maxs[i] + 1 + padding)
-        bbox.append(slice(start, end))
-    bbox = tuple(bbox)
+        slices.append(slice(start, end))
+    bbox = tuple(slices)
     
     # Crop both image and mask
     cropped_image = image[bbox]

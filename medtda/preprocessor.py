@@ -212,7 +212,7 @@ class Preprocessor:
         self,
         image: Union[str, Path, np.ndarray],
         mask: Optional[Union[str, Path, np.ndarray]] = None,
-        label: Optional[int] = _UNSET
+        label: Optional[int] = _UNSET  # type: ignore[assignment]
     ) -> Tuple[np.ndarray, Dict]:
         """
         Main preprocessing method.
@@ -429,7 +429,7 @@ class Preprocessor:
         self,
         image: Union[str, Path, np.ndarray],
         mask: Optional[Union[str, Path, np.ndarray]] = None,
-        label: Optional[int] = _UNSET,
+        label: Optional[int] = _UNSET,  # type: ignore[assignment]
         output_path: Optional[Union[str, Path]] = None
     ) -> Tuple[np.ndarray, Dict]:
         """

@@ -631,9 +631,9 @@ def process_single_file(args: argparse.Namespace) -> int:
         
         # Handle result (features only or features + barcodes)
         if args.save_barcodes:
-            features, barcodes = result
+            features, barcodes = result  # type: ignore[misc]
         else:
-            features = result
+            features = result  # type: ignore[assignment]
             barcodes = None
         
         if args.verbose and not args.quiet:
@@ -879,13 +879,13 @@ def _process_single_case(
         
         # Handle result
         if args.save_barcodes:
-            features, barcodes = result
+            features, barcodes = result  # type: ignore[misc]
         else:
-            features = result
+            features = result  # type: ignore[assignment]
             barcodes = None
         
         # Add case ID to features
-        features_with_id = {'id': case_id, **features}
+        features_with_id = {'id': case_id, **features}  # type: ignore[arg-type,dict-item]
         
         # Save barcodes if requested
         if args.save_barcodes and barcodes is not None:

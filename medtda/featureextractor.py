@@ -6,7 +6,7 @@ TDA features from medical images.
 """
 
 import numpy as np
-from typing import Union, Optional, List, Dict, Tuple
+from typing import Union, Optional, List, Dict, Tuple, Any, Callable
 from pathlib import Path
 from collections import OrderedDict
 
@@ -110,8 +110,8 @@ class FeatureExtractor:
         
         # Store vectorization parameters
         self.return_barcodes = return_barcodes
-        self._vectorization_methods = {}
-        self._vectorization_params = {}
+        self._vectorization_methods: Dict[str, bool] = {}
+        self._vectorization_params: Dict[str, Dict[str, Any]] = {}
         
         # Initialize vectorization methods
         if isinstance(vectorization_method, str):
@@ -318,8 +318,8 @@ class FeatureExtractor:
         self,
         image: Union[str, Path, np.ndarray],
         mask: Optional[Union[str, Path, np.ndarray]] = None,
-        label: Optional[int] = _UNSET
-    ) -> Union[OrderedDict, Tuple[OrderedDict, Dict]]:
+        label: Optional[int] = _UNSET  # type: ignore[assignment]
+    ) -> Union[Dict[str, Any], Tuple[Dict[str, Any], Dict[str, np.ndarray]]]:
         """
         Execute feature extraction pipeline.
         
@@ -364,7 +364,7 @@ class FeatureExtractor:
         
         for method_name in self.get_enabled_vectorization_methods():
             method_params = self._vectorization_params.get(method_name, {})
-            method_func = vectorizers.VECTORIZATION_METHODS[method_name]
+            method_func: Callable[..., Any] = vectorizers.VECTORIZATION_METHODS[method_name]  # type: ignore[assignment,index]
             
             # Apply vectorization to each dimension
             for dim_key, barcode in barcodes.items():
