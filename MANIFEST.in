@@ -1,0 +1,18 @@
+include README.md
+include LICENSE
+include requirements.txt
+include requirements-dev.txt
+include .readthedocs.yaml
+
+recursive-include medtda *.py
+recursive-include medtda py.typed
+recursive-include tests *.py
+recursive-include docs *.rst *.py Makefile
+recursive-include examples *.py *.ipynb *.md
+recursive-include tutorials *.ipynb *.py *.md
+recursive-include data *.md
+
+global-exclude *.pyc
+global-exclude __pycache__
+global-exclude .DS_Store
+global-exclude *.so
