@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "medtda"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Medical Imaging Topological Data Analysis - Extract TDA features from medical images for machine learning"
 readme = "README.md"
 authors = [{name = "Dashti Ali"}]
