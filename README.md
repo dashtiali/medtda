@@ -1,7 +1,7 @@
 # Med-TDA: Medical Imaging Topological Data Analysis
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 
 **Med-TDA** is a Python library for extracting Topological Data Analysis (TDA) features from medical images. It provides a complete pipeline from image preprocessing to persistence barcode computation and feature vectorization, designed specifically for medical imaging applications in machine learning and radiomics research.
 
@@ -11,7 +11,7 @@
 pip install medtda
 ```
 
-**Requirements:** Python ≥ 3.8
+**Requirements:** Python ≥ 3.10
 
 **Core Dependencies:** NumPy ≥1.21, SciPy ≥1.7, GUDHI ≥3.5, cripser ≥0.0.32, SimpleITK ≥2.1, Pillow ≥9.0, scikit-image ≥0.19, scikit-learn ≥1.0, pandas ≥1.3, matplotlib ≥3.5, seaborn ≥0.11, PyYAML ≥6.0, tqdm ≥4.60
 
@@ -99,7 +99,7 @@ The **BarcodeExtractor** class computes raw persistence barcodes (birth-death pa
 
 **Persistent Homology Parameters:**
 - **Filtration Type:** `sublevel` (default) or `superlevel` filtration
-- **Construction:** `T` (default, dual cubical complex) or `V` (Vietoris-Rips)
+- **Construction:** `T` (default, pixels/voxels as top-cells, 8-neighborhood in 2D) or `V` (pixels/voxels as 0-cells, 4-neighborhood in 2D)
 - **Max Dimension:** Maximum homology dimension to compute (auto-detected from image dimensionality)
 
 ```python

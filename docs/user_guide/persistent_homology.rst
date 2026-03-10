@@ -113,11 +113,10 @@ The construction method determines how pixels/voxels are connected.
 T-Construction
 --------------
 
-**Traditional** cubical complex construction:
+Pixels/voxels represent **top-cells** (cubes of highest dimension):
 
-* Each pixel/voxel is a cube
-* Cubes share faces, edges, and vertices
-* More conservative connectivity
+* Uses 8-neighborhood connectivity in 2D (26-neighborhood in 3D)
+* Captures more topological features
 * **Standard choice** for most applications
 
 .. code-block:: python
@@ -128,18 +127,18 @@ T-Construction
 
 **Properties:**
 
-* Smaller homology groups
-* Fewer detected features
-* More robust to noise
-* Matches theoretical expectations
+* Larger homology groups
+* More detected features
+* Richer topological representation
+* Matches standard image analysis conventions
 
-V-Construction  
+V-Construction
 --------------
 
-**Vertex-based** cubical complex construction:
+Pixels/voxels represent **0-cells** (vertices):
 
-* Based on vertex connectivity
-* More liberal connectivity
+* Uses 4-neighborhood connectivity in 2D (6-neighborhood in 3D)
+* More conservative connectivity, fewer detected features
 * Alternative construction method
 
 .. code-block:: python
@@ -150,9 +149,9 @@ V-Construction
 
 **Properties:**
 
-* Larger homology groups
-* More detected features
-* May capture additional topology
+* Smaller homology groups
+* Fewer detected features
+* More conservative topological representation
 * Experimental/research use
 
 Choosing Construction Method

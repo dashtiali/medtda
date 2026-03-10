@@ -60,7 +60,7 @@ Prerequisites
 
 **Required:**
 
-- Python 3.8 or later
+- Python 3.10 or later
 - Git
 - GitHub account
 

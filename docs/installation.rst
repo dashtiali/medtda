@@ -20,7 +20,7 @@ Requirements
 
 **Python Version**
 
-MedTDA requires Python 3.8 or later. Check your Python version:
+MedTDA requires Python 3.10 or later. Check your Python version:
 
 .. code-block:: bash
 

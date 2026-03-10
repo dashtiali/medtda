@@ -43,7 +43,7 @@ What are the system requirements?
 
 **Minimum:**
 
-- Python 3.8+
+- Python 3.10+
 - 4 GB RAM
 - NumPy, SciPy
 

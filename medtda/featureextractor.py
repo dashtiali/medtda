@@ -51,7 +51,9 @@ class FeatureExtractor:
     filtration_type : {'sublevel', 'superlevel'}, default='sublevel'
         Type of filtration for persistent homology.
     construction : {'T', 'V'}, default='T'
-        Type of cubical complex construction.
+        Type of cubical complex construction:
+        - 'T': T-construction (pixels/voxels as top-cells, 8-neighborhood in 2D)
+        - 'V': V-construction (pixels/voxels as 0-cells, 4-neighborhood in 2D)
     max_dimension : int, default=-1
         Maximum homology dimension to compute.
         If -1, automatically determined based on image dimensionality.
