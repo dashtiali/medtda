@@ -19,6 +19,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from .featureextractor import FeatureExtractor
+from .__version__ import __version__
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -249,7 +250,7 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
     parser.add_argument(
         '--version',
         action='version',
-        version='%(prog)s 0.1.0a1'
+        version=f'%(prog)s {__version__}'
     )
     
     return parser
@@ -785,15 +786,23 @@ def process_batch(args: argparse.Namespace) -> int:
             
             if status == 'success':
                 success_count += 1
-                all_features.append(result['features'])
+                row = dict(result['features'])
+                row['status'] = 'success'
+                row['error_message'] = ''
+                all_features.append(row)
             else:
                 error_count += 1
                 if args.verbose:
                     print(f"  [ERROR] {case_id}: {result.get('error', 'Unknown error')}")
+                all_features.append(result['features'])
         
         # Save combined features to CSV
         if all_features:
             features_df = pd.DataFrame(all_features)
+            # Ensure id, status, error_message are the first columns
+            prefix = [c for c in ['id', 'status', 'error_message'] if c in features_df.columns]
+            rest = [c for c in features_df.columns if c not in prefix]
+            features_df = features_df[prefix + rest]
             output_path = output_dir / "batch_features.csv"
             features_df.to_csv(output_path, index=False)
             if not args.quiet:

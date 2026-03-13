@@ -1,4 +1,4 @@
-# Med-TDA: Medical Imaging Topological Data Analysis
+# Med-TDA: Medical Imaging Topological Data Analysis Tool
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
@@ -197,8 +197,8 @@ If you use MedTDA in your research, please cite:
 
 ```bibtex
 @software{medtda2026,
-  title = {Med-TDA: Medical Imaging Topological Data Analysis},
-  author = {Med-TDA Contributors},
+  title = {Med-TDA: Medical Imaging Topological Data Analysis Tool},
+  author = {Dashti A. Ali, Amber L. Simpson},
   year = {2026},
   url = {https://github.com/dashtiali/medtda}
 }

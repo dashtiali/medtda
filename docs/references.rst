@@ -450,13 +450,11 @@ If you use MedTDA in your research, please cite:
 
 .. code-block:: bibtex
 
-    @software{medtda2024,
-      title={MedTDA: Topological Data Analysis for Medical Imaging},
-      author={Dashti Ali},
-      year={2024},
-      version={1.0.0},
-      url={https://github.com/dashtiali/medtda},
-      doi={10.5281/zenodo.XXXXXXX}
+    @software{medtda2026,
+      title={Med-TDA: Medical Imaging Topological Data Analysis Tool},
+      author={Dashti A. Ali, Amber L. Simpson},
+      year={2026},
+      url={https://github.com/dashtiali/medtda}
     }
 
 **Also cite the underlying methods you use:**

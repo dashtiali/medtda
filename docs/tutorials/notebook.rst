@@ -391,10 +391,10 @@ If you use this tutorial in your research or teaching, please cite MedTDA:
 
 .. code-block:: text
 
-    @software{medtda2024,
-      title={MedTDA: Topological Data Analysis for Medical Imaging},
-      author={Dashti Ali},
-      year={2024},
+    @software{medtda2026,
+      title={Med-TDA: Medical Imaging Topological Data Analysis Tool},
+      author={Dashti A. Ali, Amber L. Simpson},
+      year={2026},
       url={https://github.com/dashtiali/medtda}
     }
 
