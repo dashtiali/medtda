@@ -1,0 +1,12 @@
+cff-version: 1.1.0
+message: "If you use this software, please cite it as below."
+authors:
+- family-names: Dashti
+  given-names: A. Ali
+  orcid: "https://orcid.org/0000-0003-2521-1552"
+- family-names: Amber
+  given-names: L. Simpson
+  orcid: "https://orcid.org/0000-0002-4387-8417"
+title: "Med-TDA: Medical Imaging Topological Data Analysis Tool"
+version: v0.1.0
+date-released: 2026-08-03
