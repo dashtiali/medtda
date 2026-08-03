@@ -715,7 +715,8 @@ def plot_landscape(
                 colors_array = plt.colormaps['viridis'](np.linspace(0.2, 0.8, num_landscapes))
                 color_palette = [tuple(c) for c in colors_array]
             except AttributeError:
-                colors_array = plt.cm.get_cmap('viridis')(np.linspace(0.2, 0.8, num_landscapes))
+                get_cmap = getattr(plt.cm, 'get_cmap')
+                colors_array = get_cmap('viridis')(np.linspace(0.2, 0.8, num_landscapes))
                 color_palette = [tuple(c) for c in colors_array]
     
     # Create figure if needed
