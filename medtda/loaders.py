@@ -2,7 +2,7 @@
 Image and mask loading module for MedTDA.
 
 This module provides functions to load medical images and masks from various
-file formats, supporting 2D (PNG, JPG, JPEG, TIFF) and 3D/4D (NIfTI, NRRD, MHA, MHD) formats.
+file formats, supporting 2D (PNG, JPG, JPEG, TIFF, PGM) and 3D/4D (NIfTI, NRRD, MHA, MHD) formats.
 """
 
 import numpy as np
@@ -27,7 +27,7 @@ def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
     Load image from file (auto-detects format).
     
     Supports:
-    - 2D formats: PNG, JPG, JPEG, TIFF
+    - 2D formats: PNG, JPG, JPEG, TIFF, PGM
     - 3D/4D formats: NIfTI (.nii, .nii.gz), NRRD (.nrrd), MHA (.mha), MHD (.mhd)
     
     Parameters
@@ -65,7 +65,7 @@ def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
         suffix = '.nii.gz'
     
     # 2D formats
-    if suffix in ['.png', '.jpg', '.jpeg', '.tiff', '.tif', '.bmp']:
+    if suffix in ['.png', '.jpg', '.jpeg', '.tiff', '.tif', '.bmp', '.pgm']:
         return _load_2d_image(path)
     
     # 3D/4D formats
@@ -75,7 +75,7 @@ def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
     else:
         raise ValueError(
             f"Unsupported file format: {suffix}. "
-            f"Supported formats: PNG, JPG, JPEG, TIFF (2D); "
+            f"Supported formats: PNG, JPG, JPEG, TIFF, PGM (2D); "
             f"NIfTI, NRRD, MHA, MHD (3D/4D)"
         )
 
@@ -308,7 +308,7 @@ def save_image(
         suffix = '.nii.gz'
     
     # 2D formats
-    if suffix in ['.png', '.jpg', '.jpeg', '.tiff', '.tif']:
+    if suffix in ['.png', '.jpg', '.jpeg', '.tiff', '.tif', '.pgm']:
         _save_2d_image(image_array, path)
     
     # 3D/4D formats
@@ -318,7 +318,7 @@ def save_image(
     else:
         raise ValueError(
             f"Unsupported file format for saving: {suffix}. "
-            f"Supported formats: PNG, JPG, JPEG, TIFF (2D); "
+            f"Supported formats: PNG, JPG, JPEG, TIFF, PGM (2D); "
             f"NIfTI, NRRD, MHA, MHD (3D/4D)"
         )
 

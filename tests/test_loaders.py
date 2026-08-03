@@ -129,6 +129,28 @@ class TestLoadSave2DImage:
             assert metadata['format'] == '.png'
             assert metadata['spacing'] == (1.0, 1.0)
 
+    @pytest.mark.skipif(
+        not pytest.importorskip("PIL", reason="Pillow not installed"),
+        reason="Pillow required for 2D image support"
+    )
+    def test_save_and_load_pgm(self):
+        """Test saving and loading PGM image."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # Create test image
+            image = np.random.rand(50, 50) * 255
+            output_path = Path(tmpdir) / "test_image.pgm"
+
+            # Save image
+            save_image(image, output_path)
+
+            # Load image back
+            loaded_image, metadata = load_image(output_path)
+
+            # Check properties
+            assert loaded_image.shape == image.shape
+            assert metadata['format'] == '.pgm'
+            assert metadata['spacing'] == (1.0, 1.0)
+
 
 class TestLoadMask:
     """Tests for load_mask function."""
