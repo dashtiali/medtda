@@ -209,7 +209,8 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         default=['persistence_stats'],
         metavar='METHOD',
         help='Vectorization method(s) to apply. Options: persistence_stats, '
-             'betti_curve, persistence_image, persistence_landscape, '
+             'betti_curve, carlsson_coordinates, complex_polynomial, '
+             'persistence_image, persistence_landscape, '
              'entropy_summary, persistence_silhouette, persistence_lifespan, '
              'persistence_tropical_coordinates (default: persistence_stats)'
     )

@@ -74,9 +74,9 @@ class FeatureExtractor:
         If True, return computed barcodes along with features.
     vectorization_method : str or list, default='PersStats'
         Single method name or list of method names to apply.
-        Options: 'BettiCurve', 'EntropySummary', 'PersStats', 
-        'PersTropicalCoordinates', 'PersLandscape', 'PersImage', 
-        'PersLifespan', 'PersSilhouette'
+        Options: 'BettiCurve', 'CarlssonCoordinates', 'ComplexPolynomial',
+        'EntropySummary', 'PersStats', 'PersTropicalCoordinates',
+        'PersLandscape', 'PersImage', 'PersLifespan', 'PersSilhouette'
         
     Examples
     --------

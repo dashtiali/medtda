@@ -160,6 +160,86 @@ class TestPersistenceTropicalCoordinates:
         assert np.all(result == 0)
 
 
+class TestCarlssonCoordinates:
+    """Tests for Carlsson algebraic coordinates vectorization."""
+
+    def test_with_valid_barcode(self, sample_barcode):
+        """Test Carlsson coordinates with valid barcode."""
+        result = vectorizers.carlsson_coordinates(sample_barcode)
+        assert result.shape == (5,)
+        assert np.all(np.isfinite(result))
+
+        # Verify exact algebraic formulas against sample_barcode
+        b = sample_barcode[:, 0]
+        d = sample_barcode[:, 1]
+        l = d - b
+        d_diff = np.max(d) - d
+        expected = np.array([
+            np.sum(b * l),
+            np.sum(d_diff * l),
+            np.sum((b ** 2) * (l ** 4)),
+            np.sum((d_diff ** 2) * (l ** 4)),
+            np.max(l),
+        ])
+        np.testing.assert_allclose(result, expected)
+
+    def test_with_empty_barcode(self, empty_barcode):
+        """Test Carlsson coordinates with empty barcode."""
+        result = vectorizers.carlsson_coordinates(empty_barcode)
+        assert result.shape == (5,)
+        assert np.all(result == 0)
+
+    def test_diagonal_only_barcode(self):
+        """Test Carlsson coordinates when all points lie on diagonal."""
+        diag = np.array([[1.0, 1.0], [2.0, 2.0]])
+        result = vectorizers.carlsson_coordinates(diag)
+        assert result.shape == (5,)
+        assert np.all(result == 0)
+
+    def test_num_coordinates_subset_and_validation(self, sample_barcode):
+        """Test num_coordinates parameter and validation."""
+        result = vectorizers.carlsson_coordinates(sample_barcode, num_coordinates=3)
+        assert result.shape == (3,)
+        with pytest.raises(ValueError):
+            vectorizers.carlsson_coordinates(sample_barcode, num_coordinates=6)
+        with pytest.raises(ValueError):
+            vectorizers.carlsson_coordinates(sample_barcode, num_coordinates=0)
+
+
+class TestComplexPolynomial:
+    """Tests for complex polynomial vectorization."""
+
+    @pytest.mark.parametrize("pol_type", ["R", "S", "T"])
+    def test_with_valid_barcode(self, sample_barcode, pol_type):
+        """Test complex polynomial with valid barcode and all polynomial types."""
+        result = vectorizers.complex_polynomial(
+            sample_barcode, threshold=5, polynomial_type=pol_type
+        )
+        assert result.shape == (10,)
+        assert np.issubdtype(result.dtype, np.floating)
+        assert np.all(np.isfinite(result))
+
+    def test_with_empty_barcode(self, empty_barcode):
+        """Test complex polynomial with empty barcode."""
+        result = vectorizers.complex_polynomial(empty_barcode, threshold=6)
+        assert result.shape == (12,)
+        assert np.all(result == 0)
+
+    def test_diagonal_only_barcode(self):
+        """Test complex polynomial when all points lie on diagonal."""
+        diag = np.array([[0.5, 0.5], [1.0, 1.0]])
+        result = vectorizers.complex_polynomial(diag, threshold=4)
+        assert result.shape == (8,)
+        assert np.all(result == 0)
+
+    def test_invalid_params_raise(self, sample_barcode):
+        """Test validation of threshold and polynomial_type."""
+        with pytest.raises(ValueError):
+            vectorizers.complex_polynomial(sample_barcode, threshold=0)
+        with pytest.raises(ValueError):
+            vectorizers.complex_polynomial(sample_barcode, polynomial_type="X")
+
+
 class TestVectorizationMethodsDict:
     """Tests for VECTORIZATION_METHODS dictionary."""
 
@@ -168,6 +248,8 @@ class TestVectorizationMethodsDict:
         expected_methods = {
             # Snake_case names
             'betti_curve',
+            'carlsson_coordinates',
+            'complex_polynomial',
             'entropy_summary',
             'persistence_image',
             'persistence_landscape',
@@ -177,6 +259,8 @@ class TestVectorizationMethodsDict:
             'persistence_tropical_coordinates',
             # PascalCase aliases for backward compatibility
             'BettiCurve',
+            'CarlssonCoordinates',
+            'ComplexPolynomial',
             'EntropySummary',
             'PersImage',
             'PersLandscape',
@@ -195,6 +279,8 @@ class TestVectorizationMethodsDict:
     def test_aliases_point_to_same_functions(self):
         """Test that PascalCase aliases point to the same functions as snake_case names."""
         assert vectorizers.VECTORIZATION_METHODS['betti_curve'] is vectorizers.VECTORIZATION_METHODS['BettiCurve']
+        assert vectorizers.VECTORIZATION_METHODS['carlsson_coordinates'] is vectorizers.VECTORIZATION_METHODS['CarlssonCoordinates']
+        assert vectorizers.VECTORIZATION_METHODS['complex_polynomial'] is vectorizers.VECTORIZATION_METHODS['ComplexPolynomial']
         assert vectorizers.VECTORIZATION_METHODS['persistence_stats'] is vectorizers.VECTORIZATION_METHODS['PersStats']
         assert vectorizers.VECTORIZATION_METHODS['persistence_image'] is vectorizers.VECTORIZATION_METHODS['PersImage']
         assert vectorizers.VECTORIZATION_METHODS['persistence_landscape'] is vectorizers.VECTORIZATION_METHODS['PersLandscape']

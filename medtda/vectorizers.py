@@ -15,6 +15,8 @@ into fixed-length feature vectors suitable for machine learning.
 Available Methods
 -----------------
 - betti_curve : Betti number evolution
+- carlsson_coordinates : Carlsson algebraic coordinate invariants
+- complex_polynomial : Complex polynomial coefficients from diagram roots
 - entropy_summary : Entropy-based summary function
 - persistence_image : 2D image representation
 - persistence_landscape : Piecewise-linear landscape functions
@@ -487,10 +489,105 @@ def persistence_tropical_coordinates(barcode, r=28):
     return feature_vector
 
 
+def carlsson_coordinates(
+    barcode: np.ndarray,
+    num_coordinates: int = 5,
+) -> np.ndarray:
+    """
+    Compute Carlsson algebraic coordinate vectorization.
+
+    Computes the five algebraic polynomial invariants over birth, death, and
+    lifespan values of a persistence diagram (Adcock et al., 2016; Khasawneh
+    et al., 2018) using NumPy without external dependencies.
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    num_coordinates : int, default=5
+        Number of Carlsson coordinates to return (1 to 5).
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length ``num_coordinates``.
+    """
+    if isinstance(num_coordinates, bool) or not isinstance(num_coordinates, int) or not (1 <= num_coordinates <= 5):
+        raise ValueError(
+            f"num_coordinates must be an integer between 1 and 5, got {num_coordinates!r}."
+        )
+
+    coords = np.zeros(5, dtype=float)
+    if np.size(barcode) > 0:
+        clean = barcode[barcode[:, 0] != barcode[:, 1]]
+        if np.size(clean) > 0:
+            births = clean[:, 0]
+            deaths = clean[:, 1]
+            lifespans = deaths - births
+            d_diff = np.max(deaths) - deaths
+            coords[0] = np.sum(births * lifespans)
+            coords[1] = np.sum(d_diff * lifespans)
+            coords[2] = np.sum((births ** 2) * (lifespans ** 4))
+            coords[3] = np.sum((d_diff ** 2) * (lifespans ** 4))
+            coords[4] = np.max(lifespans)
+
+    return coords[:num_coordinates]
+
+
+def complex_polynomial(
+    barcode: np.ndarray,
+    threshold: int = 10,
+    polynomial_type: str = 'R',
+) -> np.ndarray:
+    """
+    Compute complex polynomial vectorization.
+
+    Maps persistence diagram points to roots of a complex polynomial using
+    GUDHI's ``ComplexPolynomial`` representation and returns interleaved
+    real and imaginary coefficients.
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    threshold : int, default=10
+        Number of largest-degree complex coefficients to keep. Output length
+        is ``2 * threshold``.
+    polynomial_type : {'R', 'S', 'T'}, default='R'
+        Root transformation type supported by GUDHI (``'R'``, ``'S'``, or ``'T'``).
+
+    Returns
+    -------
+    numpy.ndarray
+        Real feature vector of length ``2 * threshold`` with interleaved
+        ``(real, imag)`` coefficient pairs.
+    """
+    if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 1:
+        raise ValueError(f"threshold must be a positive integer, got {threshold!r}.")
+    if polynomial_type not in ('R', 'S', 'T'):
+        raise ValueError(
+            f"polynomial_type must be one of 'R', 'S', 'T', got {polynomial_type!r}."
+        )
+
+    if np.size(barcode) > 0:
+        clean = barcode[barcode[:, 0] != barcode[:, 1]]
+        if np.size(clean) > 0:
+            cp = representations.vector_methods.ComplexPolynomial(
+                polynomial_type=polynomial_type,
+                threshold=threshold,
+            )
+            coeffs = cp.fit_transform([clean])[0]
+            return np.column_stack((coeffs.real, coeffs.imag)).ravel().astype(float)
+
+    return np.zeros(2 * threshold, dtype=float)
+
+
 # Mapping of vectorization method names to functions
 VECTORIZATION_METHODS = {
     # Preferred snake_case names
     'betti_curve': betti_curve,
+    'carlsson_coordinates': carlsson_coordinates,
+    'complex_polynomial': complex_polynomial,
     'entropy_summary': entropy_summary,
     'persistence_image': persistence_image,
     'persistence_landscape': persistence_landscape,
@@ -500,6 +597,8 @@ VECTORIZATION_METHODS = {
     'persistence_tropical_coordinates': persistence_tropical_coordinates,
     # Backward compatibility aliases (PascalCase/original names)
     'BettiCurve': betti_curve,
+    'CarlssonCoordinates': carlsson_coordinates,
+    'ComplexPolynomial': complex_polynomial,
     'EntropySummary': entropy_summary,
     'PersImage': persistence_image,
     'PersLandscape': persistence_landscape,
