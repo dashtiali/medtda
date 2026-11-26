@@ -49,7 +49,7 @@ class Preprocessor:
         - If normalize=True: -1 (below [0,1] range)
         - If normalize=False and 2D: 0
         - If normalize=False and 3D/4D: -3000
-    label : int or None, default=1
+    label : int or None, default=None
         For multi-label masks, which label value to consider as foreground.
         If None, treat mask as binary (any non-zero value is foreground).
     crop_to_roi : bool, default=True
@@ -101,7 +101,7 @@ class Preprocessor:
         normalize_method: str = 'minmax',
         clip_percentiles: Optional[Tuple[float, float]] = None,
         background_value: Optional[float] = None,
-        label: Optional[int] = 1,
+        label: Optional[int] = None,
         crop_to_roi: bool = True,
         roi_padding: int = 1
     ):

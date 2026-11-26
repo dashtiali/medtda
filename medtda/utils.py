@@ -177,7 +177,7 @@ def normalize_image(
     image_array: np.ndarray,
     method: str = 'minmax',
     mask: Optional[np.ndarray] = None,
-    label: Optional[int] = 1,
+    label: Optional[int] = None,
     clip_percentiles: Optional[Tuple[float, float]] = None
 ) -> np.ndarray:
     """
@@ -195,7 +195,7 @@ def normalize_image(
     mask : numpy.ndarray, optional
         Mask array. If provided, statistics are computed only
         within the masked region.
-    label : int or None, default=1
+    label : int or None, default=None
         For multi-label masks, which label value to consider as foreground.
         If None, any non-zero value is considered foreground.
     clip_percentiles : tuple of float, optional
@@ -283,7 +283,7 @@ def apply_mask(
     image_array: np.ndarray,
     mask: np.ndarray,
     background_value: float = 0,
-    label: Optional[int] = 1
+    label: Optional[int] = None
 ) -> np.ndarray:
     """
     Apply mask to image array.
@@ -298,7 +298,7 @@ def apply_mask(
         Mask array (same shape as image).
     background_value : float, default=0
         Value to assign to pixels outside the mask.
-    label : int or None, default=1
+    label : int or None, default=None
         For multi-label masks, which label value to consider as foreground.
         If None, any non-zero value is considered foreground.
         
@@ -385,7 +385,7 @@ def safe_divide(numerator: np.ndarray, denominator: np.ndarray) -> np.ndarray:
 def get_image_statistics(
     image_array: np.ndarray,
     mask: Optional[np.ndarray] = None,
-    label: Optional[int] = 1
+    label: Optional[int] = None
 ) -> dict:
     """
     Compute basic statistics for image array.
@@ -397,7 +397,7 @@ def get_image_statistics(
     mask : numpy.ndarray, optional
         Mask array. If provided, statistics are computed only
         within the masked region.
-    label : int or None, default=1
+    label : int or None, default=None
         For multi-label masks, which label value to consider as foreground.
         If None, any non-zero value is considered foreground.
         
@@ -441,7 +441,7 @@ def crop_to_roi(
     image: np.ndarray,
     mask: np.ndarray,
     padding: int = 1,
-    label: Optional[int] = 1
+    label: Optional[int] = None
 ) -> Tuple[np.ndarray, np.ndarray, dict]:
     """
     Crop image and mask to the bounding box of the Region of Interest (ROI).
@@ -460,7 +460,7 @@ def crop_to_roi(
     padding : int, default=1
         Number of background pixels to include on all sides of the ROI.
         This ensures the ROI is not cut too tightly.
-    label : int or None, default=1
+    label : int or None, default=None
         For multi-label masks, which label value to consider as foreground.
         If None, any non-zero value is considered foreground.
         

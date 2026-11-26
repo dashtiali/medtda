@@ -147,9 +147,9 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
     preproc_group.add_argument(
         '--label',
         type=int,
-        default=1,
-        help='Label value to extract from multi-label mask (default: 1). '
-             'Use 0 to treat mask as binary.'
+        default=None,
+        help='Label value to extract from multi-label mask. '
+             'If not set (default), any non-zero value is treated as foreground.'
     )
     
     preproc_group.add_argument(
@@ -345,9 +345,9 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
     if args.background_value is None and 'background_value' in preprocessing:
         args.background_value = preprocessing.get('background_value')
     
-    if args.label == 1 and 'label' in preprocessing:
+    if args.label is None and 'label' in preprocessing:
         # Only override if still at default
-        args.label = preprocessing.get('label', 1)
+        args.label = preprocessing.get('label', None)
     
     if args.roi_padding == 1 and 'roi_padding' in preprocessing:
         # Only override if still at default

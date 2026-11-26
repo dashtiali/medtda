@@ -51,7 +51,7 @@ class FeatureExtractor:
         Only applied if normalize=True.
     background_value : float or None, default=None
         Value to assign to background pixels when a mask is provided.
-    label : int or None, default=1
+    label : int or None, default=None
         For multi-label masks, which label value to consider as foreground.
         If None, treat mask as binary (any non-zero value is foreground).
     crop_to_roi : bool, default=True
@@ -97,7 +97,7 @@ class FeatureExtractor:
         normalize_method: str = 'minmax',
         clip_percentiles: Optional[Tuple[float, float]] = None,
         background_value: Optional[float] = None,
-        label: Optional[int] = 1,
+        label: Optional[int] = None,
         crop_to_roi: bool = True,
         roi_padding: int = 1,
         filtration_type: str = 'sublevel',
