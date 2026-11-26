@@ -426,6 +426,44 @@ class FeatureExtractor:
 
         return self.fit_barcodes(barcodes_list)
 
+    def vectorize_barcodes(
+        self,
+        barcodes: Dict[str, np.ndarray],
+    ) -> Dict[str, Any]:
+        """
+        Vectorize precomputed persistence barcodes into a feature dictionary.
+
+        Parameters
+        ----------
+        barcodes : dict of str to numpy.ndarray
+            Barcode dictionary mapping dimension keys (e.g., ``'H0'``, ``'H1'``)
+            to ``(n_features, 2)`` arrays.
+
+        Returns
+        -------
+        dict
+            Feature dictionary with keys following MedTDA naming conventions.
+        """
+        features: Dict[str, Any] = dict()
+
+        for method_name in self.get_enabled_vectorization_methods():
+            method_params = self._vectorization_params.get(method_name, {})
+            method_func: Callable[..., Any] = vectorizers.VECTORIZATION_METHODS[method_name]  # type: ignore[assignment,index]
+
+            for dim_key, barcode in barcodes.items():
+                feature_vector = method_func(barcode, **method_params)
+
+                if isinstance(feature_vector, dict):
+                    for feat_name, feat_value in feature_vector.items():
+                        full_name = f"{method_name}_{dim_key}_{feat_name}"
+                        features[full_name] = feat_value
+                else:
+                    for i, feat_value in enumerate(feature_vector):
+                        full_name = f"{method_name}_{dim_key}_f{i}"
+                        features[full_name] = feat_value
+
+        return features
+
     def execute(
         self,
         image: Union[str, Path, np.ndarray],
@@ -472,28 +510,7 @@ class FeatureExtractor:
         barcodes = self.barcode_extractor.execute(image, mask, label)
         
         # Step 2: Vectorize barcodes for each enabled method
-        features = dict()
-        
-        for method_name in self.get_enabled_vectorization_methods():
-            method_params = self._vectorization_params.get(method_name, {})
-            method_func: Callable[..., Any] = vectorizers.VECTORIZATION_METHODS[method_name]  # type: ignore[assignment,index]
-            
-            # Apply vectorization to each dimension
-            for dim_key, barcode in barcodes.items():
-                # Get feature vector for this dimension
-                feature_vector = method_func(barcode, **method_params)
-                
-                # Add features with proper naming
-                if isinstance(feature_vector, dict):
-                    # Method returns named features (like PersStats)
-                    for feat_name, feat_value in feature_vector.items():
-                        full_name = f"{method_name}_{dim_key}_{feat_name}"
-                        features[full_name] = feat_value
-                else:
-                    # Method returns array - create indexed names
-                    for i, feat_value in enumerate(feature_vector):
-                        full_name = f"{method_name}_{dim_key}_f{i}"
-                        features[full_name] = feat_value
+        features = self.vectorize_barcodes(barcodes)
         
         # Step 3: Return features (and optionally barcodes)
         if self.return_barcodes:

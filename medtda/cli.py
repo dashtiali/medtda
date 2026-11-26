@@ -18,7 +18,7 @@ from typing import Optional, List, Dict, Any, Tuple
 import pandas as pd
 from tqdm import tqdm
 
-from .featureextractor import FeatureExtractor
+from .featureextractor import FeatureExtractor, _SAMPLE_RANGE_METHODS, _IM_RANGE_METHODS
 from .__version__ import __version__
 
 
@@ -220,6 +220,26 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         action='store_true',
         help='Save raw persistence barcodes as pickle files'
     )
+
+    vec_group.add_argument(
+        '--sample-range',
+        type=float,
+        nargs=2,
+        default=None,
+        metavar=('MIN', 'MAX'),
+        help='Fixed filtration domain [min, max] for 1D curve vectorizers '
+             '(betti_curve, entropy_summary, persistence_landscape, '
+             'persistence_lifespan, persistence_silhouette)'
+    )
+
+    vec_group.add_argument(
+        '--im-range',
+        type=float,
+        nargs=4,
+        default=None,
+        metavar=('B_MIN', 'B_MAX', 'P_MIN', 'P_MAX'),
+        help='Fixed 2D domain [b_min, b_max, p_min, p_max] for persistence_image'
+    )
     
     # Parallelization options
     parallel_group = parser.add_argument_group('parallelization options')
@@ -371,6 +391,16 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
     
     if not args.save_barcodes and vectorization.get('save_barcodes', False):
         args.save_barcodes = True
+
+    if getattr(args, 'sample_range', None) is None and 'sample_range' in vectorization:
+        sr = vectorization['sample_range']
+        if sr is not None and len(sr) == 2:
+            args.sample_range = [float(v) for v in sr]
+
+    if getattr(args, 'im_range', None) is None and 'im_range' in vectorization:
+        ir = vectorization['im_range']
+        if ir is not None and len(ir) == 4:
+            args.im_range = [float(v) for v in ir]
     
     # Merge parallelization options
     if args.workers == 1 and 'workers' in parallel_config:
@@ -527,6 +557,16 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
         'vectorization': {
             'methods': args.methods,
             'save_barcodes': args.save_barcodes,
+            'sample_range': (
+                [float(v) for v in args.sample_range]
+                if getattr(args, 'sample_range', None) is not None
+                else None
+            ),
+            'im_range': (
+                [float(v) for v in args.im_range]
+                if getattr(args, 'im_range', None) is not None
+                else None
+            ),
         },
         'output': {
             'output_dir': str(args.output_dir),
@@ -537,6 +577,38 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
     
     with open(output_path, 'w') as f:
         yaml.dump(config, f, default_flow_style=False, sort_keys=False)
+
+
+def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
+    """Create a FeatureExtractor from parsed CLI arguments and apply fixed ranges."""
+    spacing = tuple(args.spacing) if args.spacing else None
+    window = tuple(args.window) if args.window else None
+
+    extractor = FeatureExtractor(
+        spacing=spacing,
+        window=window,
+        normalize=args.normalize,
+        normalize_method=args.normalize_method,
+        background_value=args.background_value,
+        label=args.label,
+        crop_to_roi=args.crop_roi,
+        roi_padding=args.roi_padding,
+        filtration_type=args.filtration,
+        construction=args.construction,
+        max_dimension=args.max_dimension,
+        return_barcodes=args.save_barcodes,
+        vectorization_method=args.methods,
+    )
+
+    sample_range = getattr(args, 'sample_range', None)
+    im_range = getattr(args, 'im_range', None)
+    for method in extractor.get_enabled_vectorization_methods():
+        if sample_range is not None and method in _SAMPLE_RANGE_METHODS:
+            extractor.set_vectorization_params(method, sample_range=sample_range)
+        elif im_range is not None and method in _IM_RANGE_METHODS:
+            extractor.set_vectorization_params(method, im_range=im_range)
+
+    return extractor
 
 
 def process_single_file(args: argparse.Namespace) -> int:
@@ -593,31 +665,11 @@ def process_single_file(args: argparse.Namespace) -> int:
                 print(f"  Max dimension: {args.max_dimension if args.max_dimension >= 0 else 'auto'}")
             print("-" * 60)
         
-        # Convert spacing to tuple if provided
-        spacing = tuple(args.spacing) if args.spacing else None
-        
-        # Convert window to tuple if provided
-        window = tuple(args.window) if args.window else None
-        
         # Initialize FeatureExtractor with configuration
         if args.verbose and not args.quiet:
             print("Initializing feature extractor...")
-        
-        extractor = FeatureExtractor(
-            spacing=spacing,
-            window=window,
-            normalize=args.normalize,
-            normalize_method=args.normalize_method,
-            background_value=args.background_value,
-            label=args.label,
-            crop_to_roi=args.crop_roi,
-            roi_padding=args.roi_padding,
-            filtration_type=args.filtration,
-            construction=args.construction,
-            max_dimension=args.max_dimension,
-            return_barcodes=args.save_barcodes,
-            vectorization_method=args.methods
-        )
+
+        extractor = _build_extractor(args)
         
         # Execute feature extraction
         if args.verbose and not args.quiet:
@@ -759,19 +811,52 @@ def process_batch(args: argparse.Namespace) -> int:
             print(f"Found {n_cases} cases to process")
             print("-" * 70)
         
-        # Save configuration for reproducibility
+        # Check if dataset-level range fitting is needed for grid-based methods
+        needs_sample_range = (
+            any(m in _SAMPLE_RANGE_METHODS for m in args.methods)
+            and getattr(args, 'sample_range', None) is None
+        )
+        needs_im_range = (
+            any(m in _IM_RANGE_METHODS for m in args.methods)
+            and getattr(args, 'im_range', None) is None
+        )
+
         config_output = output_dir / "batch_config.yaml"
-        save_config(args, config_output)
-        if args.verbose and not args.quiet:
-            print(f"Configuration saved: {config_output}\n")
-        
-        # Process cases
-        if n_workers == 1:
-            # Sequential processing
-            results = _process_batch_sequential(cases_df, args)
+
+        if needs_sample_range or needs_im_range:
+            if not args.quiet:
+                print("Fitting global vectorization ranges across batch...")
+            barcode_results = _extract_batch_barcodes(cases_df, args, n_workers)
+            valid_barcodes = [
+                r['barcodes'] for r in barcode_results
+                if r['status'] == 'success' and any(
+                    bc.size > 0 for bc in r['barcodes'].values()
+                )
+            ]
+            extractor = _build_extractor(args)
+            if valid_barcodes:
+                extractor.fit_barcodes(valid_barcodes)
+                for m in extractor.get_enabled_vectorization_methods():
+                    params = extractor.get_vectorization_params(m)
+                    if needs_sample_range and 'sample_range' in params:
+                        args.sample_range = params['sample_range']
+                    if needs_im_range and 'im_range' in params:
+                        args.im_range = params['im_range']
+
+            save_config(args, config_output)
+            if args.verbose and not args.quiet:
+                print(f"Configuration saved (with fitted ranges): {config_output}\n")
+
+            results = _vectorize_batch_results(barcode_results, extractor, args)
         else:
-            # Parallel processing
-            results = _process_batch_parallel(cases_df, args, n_workers)
+            save_config(args, config_output)
+            if args.verbose and not args.quiet:
+                print(f"Configuration saved: {config_output}\n")
+
+            if n_workers == 1:
+                results = _process_batch_sequential(cases_df, args)
+            else:
+                results = _process_batch_parallel(cases_df, args, n_workers)
         
         # Collect results into DataFrame
         if not args.quiet:
@@ -860,27 +945,8 @@ def _process_single_case(
     output_dir = Path(args.output_dir)
     
     try:
-        # Convert spacing and window to tuples if provided
-        spacing = tuple(args.spacing) if args.spacing else None
-        window = tuple(args.window) if args.window else None
-        
-        # Initialize FeatureExtractor
-        extractor = FeatureExtractor(
-            spacing=spacing,
-            window=window,
-            normalize=args.normalize,
-            normalize_method=args.normalize_method,
-            background_value=args.background_value,
-            label=args.label,
-            crop_to_roi=args.crop_roi,
-            roi_padding=args.roi_padding,
-            filtration_type=args.filtration,
-            construction=args.construction,
-            max_dimension=args.max_dimension,
-            return_barcodes=args.save_barcodes,
-            vectorization_method=args.methods
-        )
-        
+        extractor = _build_extractor(args)
+
         # Execute feature extraction
         result = extractor.execute(
             image=image_path,
@@ -920,6 +986,119 @@ def _process_single_case(
             'error': error_msg,
             'features': {'id': case_id, 'status': 'error', 'error_message': str(e)}
         }
+
+
+def _extract_barcodes_case(
+    case_id: str,
+    image_path: str,
+    mask_path: Optional[str],
+    args: argparse.Namespace,
+) -> Dict[str, Any]:
+    """Extract raw barcodes for a single case (used for two-pass batch fitting)."""
+    try:
+        extractor = _build_extractor(args)
+        barcodes = extractor.barcode_extractor.execute(
+            image=image_path,
+            mask=mask_path if mask_path and pd.notna(mask_path) else None,
+        )
+        return {'id': case_id, 'status': 'success', 'barcodes': barcodes}
+    except Exception as e:
+        error_msg = traceback.format_exc() if args.verbose else str(e)
+        return {
+            'id': case_id,
+            'status': 'error',
+            'error': error_msg,
+            'features': {'id': case_id, 'status': 'error', 'error_message': str(e)},
+        }
+
+
+def _extract_batch_barcodes(
+    cases_df: pd.DataFrame,
+    args: argparse.Namespace,
+    n_workers: int,
+) -> List[Dict[str, Any]]:
+    """Extract barcodes across all batch cases (sequential or parallel)."""
+    results: List[Dict[str, Any]] = []
+    disable_pbar = args.quiet
+    desc = "Extracting barcodes" if n_workers == 1 else f"Extracting barcodes ({n_workers} workers)"
+    pbar = tqdm(total=len(cases_df), desc=desc, disable=disable_pbar, unit="case")
+
+    if n_workers == 1:
+        for _, row in cases_df.iterrows():
+            res = _extract_barcodes_case(
+                row['id'], row['image_path'], row.get('mask_path', None), args
+            )
+            results.append(res)
+            pbar.update(1)
+            if res['status'] == 'error' and not args.quiet:
+                pbar.write(f"[ERROR] {row['id']}: {res.get('error', 'Unknown error')[:80]}")
+    else:
+        with ProcessPoolExecutor(max_workers=n_workers) as executor:
+            future_to_case = {
+                executor.submit(
+                    _extract_barcodes_case,
+                    row['id'], row['image_path'], row.get('mask_path', None), args
+                ): row['id']
+                for _, row in cases_df.iterrows()
+            }
+            for future in as_completed(future_to_case):
+                case_id = future_to_case[future]
+                try:
+                    res = future.result()
+                except Exception as e:
+                    res = {
+                        'id': case_id,
+                        'status': 'error',
+                        'error': str(e),
+                        'features': {'id': case_id, 'status': 'error', 'error_message': str(e)},
+                    }
+                results.append(res)
+                pbar.update(1)
+                if res['status'] == 'error' and not args.quiet:
+                    pbar.write(f"[ERROR] {case_id}: {res.get('error', 'Unknown error')[:80]}")
+
+    pbar.close()
+    return results
+
+
+def _vectorize_batch_results(
+    barcode_results: List[Dict[str, Any]],
+    extractor: FeatureExtractor,
+    args: argparse.Namespace,
+) -> List[Dict[str, Any]]:
+    """Vectorize precomputed barcodes using a fitted FeatureExtractor."""
+    output_dir = Path(args.output_dir)
+    results: List[Dict[str, Any]] = []
+
+    for res in barcode_results:
+        if res['status'] != 'success':
+            results.append(res)
+            continue
+
+        case_id = res['id']
+        barcodes = res['barcodes']
+        try:
+            features = extractor.vectorize_barcodes(barcodes)
+            features_with_id = {'id': case_id, **features}
+            if args.save_barcodes:
+                barcodes_output = output_dir / f"{case_id}_barcodes.pkl"
+                with open(barcodes_output, 'wb') as f:
+                    pickle.dump(barcodes, f)
+            results.append({
+                'id': case_id,
+                'status': 'success',
+                'features': features_with_id,
+            })
+        except Exception as e:
+            error_msg = traceback.format_exc() if args.verbose else str(e)
+            results.append({
+                'id': case_id,
+                'status': 'error',
+                'error': error_msg,
+                'features': {'id': case_id, 'status': 'error', 'error_message': str(e)},
+            })
+
+    return results
 
 
 def _process_batch_sequential(

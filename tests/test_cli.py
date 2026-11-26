@@ -492,6 +492,96 @@ class TestIntegration:
         assert 'id' in result_df.columns
         assert list(result_df['id']) == ['case001', 'case002', 'case003']
 
+    def test_parser_range_options(self, sample_image_file):
+        """Test --sample-range and --im-range argument parsing."""
+        parser = create_parser()
+        args = parser.parse_args([
+            str(sample_image_file),
+            '--output-dir', './output',
+            '--methods', 'betti_curve', 'persistence_image',
+            '--sample-range', '0.0', '1.0',
+            '--im-range', '0.0', '1.0', '0.0', '0.5',
+        ])
+        assert args.sample_range == [0.0, 1.0]
+        assert args.im_range == [0.0, 1.0, 0.0, 0.5]
+
+    def test_merge_config_with_ranges(self, sample_image_file, temp_dir):
+        """Test loading sample_range and im_range from YAML config."""
+        cfg = {
+            'vectorization': {
+                'methods': ['betti_curve', 'persistence_image'],
+                'sample_range': [0.1, 0.9],
+                'im_range': [0.1, 0.8, 0.0, 0.7],
+            }
+        }
+        parser = create_parser()
+        args = parser.parse_args([str(sample_image_file), '--output-dir', str(temp_dir)])
+        merged = merge_config_with_args(cfg, args)
+        assert merged.sample_range == [0.1, 0.9]
+        assert merged.im_range == [0.1, 0.8, 0.0, 0.7]
+
+    def test_batch_fits_ranges_and_reuses_for_test(self, temp_dir):
+        """Test batch auto-fitting saves ranges to batch_config.yaml and test reuses them."""
+        from PIL import Image
+        import warnings
+
+        train_dir = temp_dir / "train_out"
+        test_dir = temp_dir / "test_out"
+        train_dir.mkdir()
+        test_dir.mkdir()
+
+        rng = np.random.default_rng(42)
+        train_rows = []
+        for idx in range(3):
+            img_path = temp_dir / f"train_{idx}.png"
+            arr = rng.integers(10 * idx, 200 + 10 * idx, size=(24, 24), dtype=np.uint8)
+            Image.fromarray(arr).save(img_path)
+            train_rows.append({'id': f'tr_{idx}', 'image_path': str(img_path)})
+
+        test_img = temp_dir / "test_0.png"
+        arr_test = rng.integers(20, 220, size=(24, 24), dtype=np.uint8)
+        Image.fromarray(arr_test).save(test_img)
+
+        train_csv = temp_dir / "train.csv"
+        test_csv = temp_dir / "test.csv"
+        pd.DataFrame(train_rows).to_csv(train_csv, index=False)
+        pd.DataFrame([{'id': 'te_0', 'image_path': str(test_img)}]).to_csv(test_csv, index=False)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with patch('sys.argv', [
+                'medtda', str(train_csv),
+                '--output-dir', str(train_dir),
+                '--methods', 'betti_curve', 'persistence_image',
+                '--quiet',
+            ]):
+                assert main() == 0
+
+        range_warnings = [w for w in caught if 'is not set' in str(w.message)]
+        assert len(range_warnings) == 0
+
+        saved_cfg = load_config(str(train_dir / "batch_config.yaml"))
+        assert saved_cfg['vectorization']['sample_range'] is not None
+        assert len(saved_cfg['vectorization']['sample_range']) == 2
+        assert saved_cfg['vectorization']['im_range'] is not None
+        assert len(saved_cfg['vectorization']['im_range']) == 4
+
+        with warnings.catch_warnings(record=True) as caught_test:
+            warnings.simplefilter("always")
+            with patch('sys.argv', [
+                'medtda', str(test_csv),
+                '--config', str(train_dir / "batch_config.yaml"),
+                '--output-dir', str(test_dir),
+                '--quiet',
+            ]):
+                assert main() == 0
+
+        test_warnings = [w for w in caught_test if 'is not set' in str(w.message)]
+        assert len(test_warnings) == 0
+        test_df = pd.read_csv(test_dir / "batch_features.csv")
+        assert len(test_df) == 1
+        assert test_df.loc[0, 'status'] == 'success'
+
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
