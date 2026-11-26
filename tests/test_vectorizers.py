@@ -240,6 +240,108 @@ class TestComplexPolynomial:
             vectorizers.complex_polynomial(sample_barcode, polynomial_type="X")
 
 
+class TestAtol:
+    """Tests for ATOL vectorization."""
+
+    def test_fit_and_transform(self, sample_barcode):
+        """Test fit_atol and atol with pre-fitted model without warning."""
+        import warnings
+        model = vectorizers.fit_atol([sample_barcode], n_clusters=2)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = vectorizers.atol(sample_barcode, n_clusters=2, fitted_model=model)
+        assert len(caught) == 0
+        assert result.shape == (2,)
+        assert np.all(np.isfinite(result))
+
+    def test_unfitted_warns_and_empty_barcode(self, sample_barcode, empty_barcode):
+        """Test unfitted warning and empty barcode handling."""
+        with pytest.warns(UserWarning, match="fitted_model"):
+            res = vectorizers.atol(sample_barcode, n_clusters=2)
+        assert res.shape == (2,)
+
+        model = vectorizers.fit_atol([sample_barcode], n_clusters=2)
+        empty_res = vectorizers.atol(empty_barcode, n_clusters=2, fitted_model=model)
+        assert empty_res.shape == (2,)
+        assert np.all(empty_res == 0)
+
+    def test_small_barcode_pads_to_n_clusters(self):
+        """Test n_clusters > total points pads output cleanly."""
+        tiny = np.array([[0.0, 1.0]])
+        model = vectorizers.fit_atol([tiny], n_clusters=4)
+        res = vectorizers.atol(tiny, n_clusters=4, fitted_model=model)
+        assert res.shape == (4,)
+
+
+class TestTemplateFunction:
+    """Tests for Template Function (tent-grid) vectorization."""
+
+    def test_fit_and_transform(self, sample_barcode):
+        """Test fit_template_function and template_function."""
+        import warnings
+        fitted = vectorizers.fit_template_function([sample_barcode], d=4, padding=0.05)
+        assert fitted is not None
+        centers, delta = fitted
+        assert centers.shape == (9, 2)  # (4-1)^2
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = vectorizers.template_function(
+                sample_barcode, d=4, centers=centers, delta=delta
+            )
+        assert len(caught) == 0
+        assert result.shape == (9,)
+        assert np.all(np.isfinite(result))
+        assert np.all(result >= 0)
+
+    def test_unfitted_warns_and_empty(self, sample_barcode, empty_barcode):
+        """Test unfitted warning and empty barcode handling."""
+        with pytest.warns(UserWarning, match="centers"):
+            res = vectorizers.template_function(sample_barcode, d=3)
+        assert res.shape == (4,)
+
+        fitted = vectorizers.fit_template_function([sample_barcode], d=3)
+        assert fitted is not None
+        empty_res = vectorizers.template_function(
+            empty_barcode, d=3, centers=fitted[0], delta=fitted[1]
+        )
+        assert empty_res.shape == (4,)
+        assert np.all(empty_res == 0)
+
+
+class TestAdaptiveTemplate:
+    """Tests for Adaptive Template System (ATS) vectorization."""
+
+    def test_fit_and_transform(self, sample_barcode):
+        """Test fit_adaptive_template and adaptive_template."""
+        import warnings
+        ellipses = vectorizers.fit_adaptive_template([sample_barcode], n_components=4)
+        assert len(ellipses) <= 4
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = vectorizers.adaptive_template(
+                sample_barcode, n_components=4, fitted_ellipses=ellipses
+            )
+        assert len(caught) == 0
+        assert result.shape == (4,)
+        assert np.all(np.isfinite(result))
+        assert np.all(result >= 0)
+
+    def test_unfitted_warns_and_empty(self, sample_barcode, empty_barcode):
+        """Test unfitted warning and empty barcode handling."""
+        with pytest.warns(UserWarning, match="fitted_ellipses"):
+            res = vectorizers.adaptive_template(sample_barcode, n_components=3)
+        assert res.shape == (3,)
+
+        ellipses = vectorizers.fit_adaptive_template([sample_barcode], n_components=3)
+        empty_res = vectorizers.adaptive_template(
+            empty_barcode, n_components=3, fitted_ellipses=ellipses
+        )
+        assert empty_res.shape == (3,)
+        assert np.all(empty_res == 0)
+
+
 class TestVectorizationMethodsDict:
     """Tests for VECTORIZATION_METHODS dictionary."""
 
@@ -247,6 +349,8 @@ class TestVectorizationMethodsDict:
         """Test that all methods are in the dictionary."""
         expected_methods = {
             # Snake_case names
+            'adaptive_template',
+            'atol',
             'betti_curve',
             'carlsson_coordinates',
             'complex_polynomial',
@@ -257,7 +361,10 @@ class TestVectorizationMethodsDict:
             'persistence_silhouette',
             'persistence_stats',
             'persistence_tropical_coordinates',
+            'template_function',
             # PascalCase aliases for backward compatibility
+            'AdaptiveTemplate',
+            'Atol',
             'BettiCurve',
             'CarlssonCoordinates',
             'ComplexPolynomial',
@@ -268,6 +375,7 @@ class TestVectorizationMethodsDict:
             'PersSilhouette',
             'PersStats',
             'PersTropicalCoordinates',
+            'TemplateFunction',
         }
         assert set(vectorizers.VECTORIZATION_METHODS.keys()) == expected_methods
 

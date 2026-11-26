@@ -582,6 +582,66 @@ class TestIntegration:
         assert len(test_df) == 1
         assert test_df.loc[0, 'status'] == 'success'
 
+    def test_batch_fits_learned_methods_and_reuses_for_test(self, temp_dir):
+        """Test batch auto-fitting saves fitted_vectorizers.pkl and test reuses it."""
+        from PIL import Image
+        import warnings
+
+        train_dir = temp_dir / "train_learned"
+        test_dir = temp_dir / "test_learned"
+        train_dir.mkdir()
+        test_dir.mkdir()
+
+        rng = np.random.default_rng(7)
+        train_rows = []
+        for idx in range(3):
+            img_path = temp_dir / f"l_train_{idx}.png"
+            arr = rng.integers(0, 255, size=(24, 24), dtype=np.uint8)
+            Image.fromarray(arr).save(img_path)
+            train_rows.append({'id': f'tr_{idx}', 'image_path': str(img_path)})
+
+        test_img = temp_dir / "l_test_0.png"
+        Image.fromarray(rng.integers(0, 255, size=(24, 24), dtype=np.uint8)).save(test_img)
+
+        train_csv = temp_dir / "l_train.csv"
+        test_csv = temp_dir / "l_test.csv"
+        pd.DataFrame(train_rows).to_csv(train_csv, index=False)
+        pd.DataFrame([{'id': 'te_0', 'image_path': str(test_img)}]).to_csv(test_csv, index=False)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with patch('sys.argv', [
+                'medtda', str(train_csv),
+                '--output-dir', str(train_dir),
+                '--methods', 'atol', 'template_function', 'adaptive_template',
+                '--quiet',
+            ]):
+                assert main() == 0
+
+        fit_warnings = [w for w in caught if 'is not set' in str(w.message)]
+        assert len(fit_warnings) == 0
+
+        fitted_pkl = train_dir / "fitted_vectorizers.pkl"
+        assert fitted_pkl.exists()
+        saved_cfg = load_config(str(train_dir / "batch_config.yaml"))
+        assert saved_cfg['vectorization']['fitted_model'] == str(fitted_pkl)
+
+        with warnings.catch_warnings(record=True) as caught_test:
+            warnings.simplefilter("always")
+            with patch('sys.argv', [
+                'medtda', str(test_csv),
+                '--config', str(train_dir / "batch_config.yaml"),
+                '--output-dir', str(test_dir),
+                '--quiet',
+            ]):
+                assert main() == 0
+
+        test_warnings = [w for w in caught_test if 'is not set' in str(w.message)]
+        assert len(test_warnings) == 0
+        test_df = pd.read_csv(test_dir / "batch_features.csv")
+        assert len(test_df) == 1
+        assert test_df.loc[0, 'status'] == 'success'
+
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])

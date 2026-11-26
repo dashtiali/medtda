@@ -14,6 +14,8 @@ into fixed-length feature vectors suitable for machine learning.
 
 Available Methods
 -----------------
+- adaptive_template : Adaptive Template System (GMM-based elliptical features)
+- atol : Automatic Topologically-Oriented Learning (KMeans quantization)
 - betti_curve : Betti number evolution
 - carlsson_coordinates : Carlsson algebraic coordinate invariants
 - complex_polynomial : Complex polynomial coefficients from diagram roots
@@ -24,6 +26,7 @@ Available Methods
 - persistence_silhouette : Weighted silhouette representation
 - persistence_stats : Comprehensive statistical features
 - persistence_tropical_coordinates : Tropical polynomial features
+- template_function : Tent-grid template function features
 
 Note
 ----
@@ -33,9 +36,11 @@ PascalCase aliases (e.g., 'PersStats') for backward compatibility.
 
 import warnings
 from copy import deepcopy
-from typing import List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 from gudhi import representations
+from sklearn.cluster import KMeans
+from sklearn.mixture import BayesianGaussianMixture
 from .extra_gudhi import Entropy, Lifespan
 
 
@@ -582,9 +587,338 @@ def complex_polynomial(
     return np.zeros(2 * threshold, dtype=float)
 
 
+def _clean_barcode(barcode: np.ndarray) -> np.ndarray:
+    """Return finite off-diagonal barcode points as an (n, 2) float64 array."""
+    if np.size(barcode) == 0:
+        return np.empty((0, 2), dtype=float)
+    arr = np.asarray(barcode, dtype=float)
+    mask = (arr[:, 0] != arr[:, 1]) & np.all(np.isfinite(arr), axis=1)
+    return arr[mask]
+
+
+def fit_atol(
+    barcodes_list: Sequence[np.ndarray],
+    n_clusters: int = 2,
+    random_state: int = 1,
+) -> Optional[Any]:
+    """
+    Fit an ATOL vectorization model across a collection of barcodes.
+
+    Parameters
+    ----------
+    barcodes_list : sequence of numpy.ndarray
+        Training persistence diagrams.
+    n_clusters : int, default=2
+        Number of KMeans clusters (output vector length).
+    random_state : int, default=1
+        Random seed for KMeans.
+
+    Returns
+    -------
+    gudhi.representations.vector_methods.Atol or None
+        Fitted ATOL model, or None if all barcodes are empty.
+    """
+    if isinstance(n_clusters, bool) or not isinstance(n_clusters, int) or n_clusters < 1:
+        raise ValueError(f"n_clusters must be a positive integer, got {n_clusters!r}.")
+
+    cleaned = [_clean_barcode(bc) for bc in barcodes_list]
+    non_empty = [bc for bc in cleaned if len(bc) > 0]
+    total_points = sum(len(bc) for bc in non_empty)
+    if total_points == 0:
+        return None
+
+    effective_k = min(n_clusters, total_points)
+    qt = KMeans(n_clusters=effective_k, random_state=random_state, n_init='auto')
+    model = representations.vector_methods.Atol(quantiser=qt)
+    model.fit(non_empty)
+    return model
+
+
+def atol(
+    barcode: np.ndarray,
+    n_clusters: int = 2,
+    fitted_model: Optional[Any] = None,
+    random_state: int = 1,
+) -> np.ndarray:
+    """
+    Compute ATOL (Automatic Topologically-Oriented Learning) vectorization.
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    n_clusters : int, default=2
+        Number of clusters (feature vector length).
+    fitted_model : gudhi.representations.vector_methods.Atol, optional
+        Pre-fitted ATOL model from ``fit_atol()`` or ``FeatureExtractor.fit()``.
+        If None, fits on the input barcode with a warning.
+    random_state : int, default=1
+        Random seed when fitting on a single barcode.
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length ``n_clusters``.
+    """
+    if isinstance(n_clusters, bool) or not isinstance(n_clusters, int) or n_clusters < 1:
+        raise ValueError(f"n_clusters must be a positive integer, got {n_clusters!r}.")
+
+    clean = _clean_barcode(barcode)
+    if fitted_model is None:
+        warnings.warn(
+            "atol: 'fitted_model' is not set; fitting KMeans on a single barcode, "
+            "which may make features incomparable across images. Call "
+            "FeatureExtractor.fit() for dataset-level consistency.",
+            UserWarning,
+            stacklevel=2,
+        )
+        if len(clean) == 0:
+            return np.zeros(n_clusters, dtype=float)
+        fitted_model = fit_atol([clean], n_clusters=n_clusters, random_state=random_state)
+
+    if len(clean) == 0 or fitted_model is None:
+        return np.zeros(n_clusters, dtype=float)
+
+    vec = np.asarray(fitted_model.transform([clean])[0], dtype=float)
+    if len(vec) < n_clusters:
+        out = np.zeros(n_clusters, dtype=float)
+        out[:len(vec)] = vec
+        return out
+    return vec[:n_clusters]
+
+
+def fit_template_function(
+    barcodes_list: Sequence[np.ndarray],
+    d: int = 5,
+    padding: float = 0.05,
+) -> Optional[Tuple[np.ndarray, float]]:
+    """
+    Fit tent-grid centers and step size for Template Function vectorization.
+
+    Parameters
+    ----------
+    barcodes_list : sequence of numpy.ndarray
+        Training persistence diagrams.
+    d : int, default=5
+        Grid resolution parameter; produces ``(d - 1)^2`` tent centers.
+    padding : float, default=0.05
+        Margin added around birth-lifespan bounds.
+
+    Returns
+    -------
+    tuple of (numpy.ndarray, float) or None
+        ``(centers, delta)`` where ``centers`` has shape ``((d - 1)^2, 2)``,
+        or None if all barcodes are empty.
+    """
+    if isinstance(d, bool) or not isinstance(d, int) or d < 2:
+        raise ValueError(f"d must be an integer >= 2, got {d!r}.")
+
+    cleaned = [_clean_barcode(bc) for bc in barcodes_list]
+    non_empty = [bc for bc in cleaned if len(bc) > 0]
+    if not non_empty:
+        return None
+
+    all_pts = np.vstack(non_empty)
+    births = all_pts[:, 0]
+    lifespans = all_pts[:, 1] - all_pts[:, 0]
+
+    b_min = float(np.min(births)) - padding
+    b_max = float(np.max(births)) + padding
+    l_min = float(np.min(lifespans)) - padding
+    l_max = float(np.max(lifespans)) + padding
+
+    b_step = (b_max - b_min) / (d + 1)
+    l_step = (l_max - l_min) / (d + 1)
+    delta = max(b_step, l_step, 1e-12)
+
+    b_coords = [b_min + b_step * i for i in range(1, d)]
+    l_coords = [l_min + l_step * i for i in range(1, d)]
+    gx, gy = np.meshgrid(b_coords, l_coords)
+    centers = np.column_stack((gx.ravel(), gy.ravel()))
+    return centers, float(delta)
+
+
+def template_function(
+    barcode: np.ndarray,
+    d: int = 5,
+    padding: float = 0.05,
+    centers: Optional[np.ndarray] = None,
+    delta: Optional[float] = None,
+) -> np.ndarray:
+    """
+    Compute Template Function (tent-grid) vectorization.
+
+    Evaluates ``(d - 1)^2`` compactly supported tent functions over
+    birth-lifespan coordinates.
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    d : int, default=5
+        Grid resolution parameter; output length is ``(d - 1)^2``.
+    padding : float, default=0.05
+        Margin added around birth-lifespan bounds when fitting.
+    centers : numpy.ndarray, optional
+        Pre-fitted tent centers of shape ``((d - 1)^2, 2)``.
+    delta : float, optional
+        Pre-fitted tent support radius.
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length ``(d - 1)^2``.
+    """
+    if isinstance(d, bool) or not isinstance(d, int) or d < 2:
+        raise ValueError(f"d must be an integer >= 2, got {d!r}.")
+
+    n_features = (d - 1) ** 2
+    clean = _clean_barcode(barcode)
+
+    if centers is None or delta is None:
+        warnings.warn(
+            "template_function: 'centers'/'delta' are not set; fitting grid on a "
+            "single barcode, which may make features incomparable across images. "
+            "Call FeatureExtractor.fit() for dataset-level consistency.",
+            UserWarning,
+            stacklevel=2,
+        )
+        if len(clean) == 0:
+            return np.zeros(n_features, dtype=float)
+        fitted = fit_template_function([clean], d=d, padding=padding)
+        if fitted is None:
+            return np.zeros(n_features, dtype=float)
+        centers, delta = fitted
+
+    if len(clean) == 0:
+        return np.zeros(len(centers), dtype=float)
+
+    bl = np.column_stack((clean[:, 0], clean[:, 1] - clean[:, 0]))
+    dist = np.maximum(
+        np.abs(bl[:, None, 0] - centers[None, :, 0]),
+        np.abs(bl[:, None, 1] - centers[None, :, 1]),
+    )
+    vals = np.maximum(0.0, 1.0 - dist / delta)
+    return np.sum(vals, axis=0).astype(float)
+
+
+def fit_adaptive_template(
+    barcodes_list: Sequence[np.ndarray],
+    n_components: int = 25,
+    random_state: int = 1,
+) -> List[Dict[str, np.ndarray]]:
+    """
+    Fit an Adaptive Template System (Bayesian GMM ellipses) across barcodes.
+
+    Parameters
+    ----------
+    barcodes_list : sequence of numpy.ndarray
+        Training persistence diagrams.
+    n_components : int, default=25
+        Maximum number of GMM components (feature vector length).
+    random_state : int, default=1
+        Random seed for BayesianGaussianMixture.
+
+    Returns
+    -------
+    list of dict
+        Fitted ellipse parameters (``mean``, ``axis``, ``rotation``).
+    """
+    if isinstance(n_components, bool) or not isinstance(n_components, int) or n_components < 1:
+        raise ValueError(f"n_components must be a positive integer, got {n_components!r}.")
+
+    cleaned = [_clean_barcode(bc) for bc in barcodes_list]
+    non_empty = [bc for bc in cleaned if len(bc) > 0]
+    if not non_empty:
+        return []
+
+    pooled = np.vstack(non_empty)
+    effective_n = min(n_components, len(pooled))
+    bgm = BayesianGaussianMixture(
+        n_components=effective_n,
+        covariance_type='full',
+        max_iter=1000,
+        random_state=random_state,
+    )
+    bgm.fit(pooled)
+
+    ellipses: List[Dict[str, np.ndarray]] = []
+    for i in range(len(bgm.means_)):
+        eigvals, eigvecs = np.linalg.eigh(bgm.covariances_[i])
+        axis = 3.0 * np.sqrt(np.maximum(eigvals, 1e-12))
+        ellipses.append({
+            'mean': np.asarray(bgm.means_[i], dtype=float),
+            'axis': np.asarray(axis, dtype=float),
+            'rotation': np.asarray(eigvecs, dtype=float),
+        })
+    return ellipses
+
+
+def adaptive_template(
+    barcode: np.ndarray,
+    n_components: int = 25,
+    fitted_ellipses: Optional[List[Dict[str, np.ndarray]]] = None,
+    random_state: int = 1,
+) -> np.ndarray:
+    """
+    Compute Adaptive Template System (ATS) vectorization.
+
+    Evaluates compactly supported elliptical bump functions learned via
+    Bayesian Gaussian Mixture Modeling.
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    n_components : int, default=25
+        Number of GMM components (output vector length).
+    fitted_ellipses : list of dict, optional
+        Pre-fitted ellipse parameters from ``fit_adaptive_template()`` or
+        ``FeatureExtractor.fit()``. If None, fits on the input barcode with a warning.
+    random_state : int, default=1
+        Random seed when fitting on a single barcode.
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length ``n_components``.
+    """
+    if isinstance(n_components, bool) or not isinstance(n_components, int) or n_components < 1:
+        raise ValueError(f"n_components must be a positive integer, got {n_components!r}.")
+
+    clean = _clean_barcode(barcode)
+    if fitted_ellipses is None:
+        warnings.warn(
+            "adaptive_template: 'fitted_ellipses' is not set; fitting GMM on a "
+            "single barcode, which may make features incomparable across images. "
+            "Call FeatureExtractor.fit() for dataset-level consistency.",
+            UserWarning,
+            stacklevel=2,
+        )
+        if len(clean) == 0:
+            return np.zeros(n_components, dtype=float)
+        fitted_ellipses = fit_adaptive_template(
+            [clean], n_components=n_components, random_state=random_state
+        )
+
+    out = np.zeros(n_components, dtype=float)
+    if len(clean) == 0 or not fitted_ellipses:
+        return out
+
+    for idx, ell in enumerate(fitted_ellipses[:n_components]):
+        centered = clean - ell['mean']
+        proj = centered @ ell['rotation']
+        mahal_sq = np.sum((proj / ell['axis']) ** 2, axis=1)
+        out[idx] = float(np.sum(np.maximum(0.0, 1.0 - mahal_sq)))
+
+    return out
+
+
 # Mapping of vectorization method names to functions
 VECTORIZATION_METHODS = {
     # Preferred snake_case names
+    'adaptive_template': adaptive_template,
+    'atol': atol,
     'betti_curve': betti_curve,
     'carlsson_coordinates': carlsson_coordinates,
     'complex_polynomial': complex_polynomial,
@@ -595,7 +929,10 @@ VECTORIZATION_METHODS = {
     'persistence_silhouette': persistence_silhouette,
     'persistence_stats': persistence_stats,
     'persistence_tropical_coordinates': persistence_tropical_coordinates,
+    'template_function': template_function,
     # Backward compatibility aliases (PascalCase/original names)
+    'AdaptiveTemplate': adaptive_template,
+    'Atol': atol,
     'BettiCurve': betti_curve,
     'CarlssonCoordinates': carlsson_coordinates,
     'ComplexPolynomial': complex_polynomial,
@@ -606,4 +943,5 @@ VECTORIZATION_METHODS = {
     'PersSilhouette': persistence_silhouette,
     'PersStats': persistence_stats,
     'PersTropicalCoordinates': persistence_tropical_coordinates,
+    'TemplateFunction': template_function,
 }

@@ -18,7 +18,12 @@ from typing import Optional, List, Dict, Any, Tuple
 import pandas as pd
 from tqdm import tqdm
 
-from .featureextractor import FeatureExtractor, _SAMPLE_RANGE_METHODS, _IM_RANGE_METHODS
+from .featureextractor import (
+    FeatureExtractor,
+    _SAMPLE_RANGE_METHODS,
+    _IM_RANGE_METHODS,
+    _LEARNED_METHODS,
+)
 from .__version__ import __version__
 
 
@@ -209,10 +214,11 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         default=['persistence_stats'],
         metavar='METHOD',
         help='Vectorization method(s) to apply. Options: persistence_stats, '
-             'betti_curve, carlsson_coordinates, complex_polynomial, '
-             'persistence_image, persistence_landscape, '
+             'adaptive_template, atol, betti_curve, carlsson_coordinates, '
+             'complex_polynomial, persistence_image, persistence_landscape, '
              'entropy_summary, persistence_silhouette, persistence_lifespan, '
-             'persistence_tropical_coordinates (default: persistence_stats)'
+             'persistence_tropical_coordinates, template_function '
+             '(default: persistence_stats)'
     )
     
     vec_group.add_argument(
@@ -239,6 +245,15 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         default=None,
         metavar=('B_MIN', 'B_MAX', 'P_MIN', 'P_MAX'),
         help='Fixed 2D domain [b_min, b_max, p_min, p_max] for persistence_image'
+    )
+
+    vec_group.add_argument(
+        '--fitted-model',
+        type=str,
+        default=None,
+        metavar='PATH',
+        help='Path to pickled fitted vectorizers (atol, template_function, '
+             'adaptive_template) generated during training batch'
     )
     
     # Parallelization options
@@ -401,6 +416,11 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
         ir = vectorization['im_range']
         if ir is not None and len(ir) == 4:
             args.im_range = [float(v) for v in ir]
+
+    if getattr(args, 'fitted_model', None) is None and 'fitted_model' in vectorization:
+        fm = vectorization['fitted_model']
+        if fm is not None:
+            args.fitted_model = str(fm)
     
     # Merge parallelization options
     if args.workers == 1 and 'workers' in parallel_config:
@@ -567,6 +587,7 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
                 if getattr(args, 'im_range', None) is not None
                 else None
             ),
+            'fitted_model': getattr(args, 'fitted_model', None),
         },
         'output': {
             'output_dir': str(args.output_dir),
@@ -607,6 +628,10 @@ def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
             extractor.set_vectorization_params(method, sample_range=sample_range)
         elif im_range is not None and method in _IM_RANGE_METHODS:
             extractor.set_vectorization_params(method, im_range=im_range)
+
+    fitted_model = getattr(args, 'fitted_model', None)
+    if fitted_model is not None:
+        extractor.load_fitted_models(fitted_model)
 
     return extractor
 
@@ -811,7 +836,7 @@ def process_batch(args: argparse.Namespace) -> int:
             print(f"Found {n_cases} cases to process")
             print("-" * 70)
         
-        # Check if dataset-level range fitting is needed for grid-based methods
+        # Check if dataset-level fitting is needed for grid or learned methods
         needs_sample_range = (
             any(m in _SAMPLE_RANGE_METHODS for m in args.methods)
             and getattr(args, 'sample_range', None) is None
@@ -820,12 +845,16 @@ def process_batch(args: argparse.Namespace) -> int:
             any(m in _IM_RANGE_METHODS for m in args.methods)
             and getattr(args, 'im_range', None) is None
         )
+        needs_learned_fit = (
+            any(m in _LEARNED_METHODS for m in args.methods)
+            and getattr(args, 'fitted_model', None) is None
+        )
 
         config_output = output_dir / "batch_config.yaml"
 
-        if needs_sample_range or needs_im_range:
+        if needs_sample_range or needs_im_range or needs_learned_fit:
             if not args.quiet:
-                print("Fitting global vectorization ranges across batch...")
+                print("Fitting vectorizers across batch...")
             barcode_results = _extract_batch_barcodes(cases_df, args, n_workers)
             valid_barcodes = [
                 r['barcodes'] for r in barcode_results
@@ -842,6 +871,10 @@ def process_batch(args: argparse.Namespace) -> int:
                         args.sample_range = params['sample_range']
                     if needs_im_range and 'im_range' in params:
                         args.im_range = params['im_range']
+                if needs_learned_fit:
+                    fitted_path = output_dir / "fitted_vectorizers.pkl"
+                    extractor.save_fitted_models(fitted_path)
+                    args.fitted_model = str(fitted_path)
 
             save_config(args, config_output)
             if args.verbose and not args.quiet:

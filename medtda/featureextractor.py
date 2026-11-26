@@ -5,6 +5,7 @@ This module provides the FeatureExtractor class for extracting vectorized
 TDA features from medical images.
 """
 
+import pickle
 import numpy as np
 from typing import Union, Optional, List, Dict, Tuple, Any, Callable, Sequence
 from pathlib import Path
@@ -24,6 +25,12 @@ _SAMPLE_RANGE_METHODS = {
 
 _IM_RANGE_METHODS = {
     'persistence_image', 'PersImage',
+}
+
+_LEARNED_METHODS = {
+    'atol', 'Atol',
+    'template_function', 'TemplateFunction',
+    'adaptive_template', 'AdaptiveTemplate',
 }
 
 
@@ -74,9 +81,10 @@ class FeatureExtractor:
         If True, return computed barcodes along with features.
     vectorization_method : str or list, default='PersStats'
         Single method name or list of method names to apply.
-        Options: 'BettiCurve', 'CarlssonCoordinates', 'ComplexPolynomial',
-        'EntropySummary', 'PersStats', 'PersTropicalCoordinates',
-        'PersLandscape', 'PersImage', 'PersLifespan', 'PersSilhouette'
+        Options: 'AdaptiveTemplate', 'Atol', 'BettiCurve',
+        'CarlssonCoordinates', 'ComplexPolynomial', 'EntropySummary',
+        'PersStats', 'PersTropicalCoordinates', 'PersLandscape',
+        'PersImage', 'PersLifespan', 'PersSilhouette', 'TemplateFunction'
         
     Examples
     --------
@@ -127,6 +135,7 @@ class FeatureExtractor:
         self.return_barcodes = return_barcodes
         self._vectorization_methods: Dict[str, bool] = {}
         self._vectorization_params: Dict[str, Dict[str, Any]] = {}
+        self._fitted_models: Dict[str, Dict[str, Any]] = {}
         
         # Initialize vectorization methods
         if isinstance(vectorization_method, str):
@@ -378,7 +387,45 @@ class FeatureExtractor:
                 self._vectorization_params[method_name]['im_range'] = [
                     b_min, b_max, p_min, p_max
                 ]
+            elif method_name in _LEARNED_METHODS:
+                dim_keys = list(dict.fromkeys(
+                    k for bcs in barcodes_list for k in bcs.keys()
+                ))
+                params = self._vectorization_params.get(method_name, {})
+                dim_models: Dict[str, Any] = {}
+                for dim_key in dim_keys:
+                    dim_bcs = [bcs[dim_key] for bcs in barcodes_list if dim_key in bcs]
+                    if method_name in ('atol', 'Atol'):
+                        dim_models[dim_key] = vectorizers.fit_atol(
+                            dim_bcs,
+                            n_clusters=params.get('n_clusters', 2),
+                            random_state=params.get('random_state', 1),
+                        )
+                    elif method_name in ('template_function', 'TemplateFunction'):
+                        dim_models[dim_key] = vectorizers.fit_template_function(
+                            dim_bcs,
+                            d=params.get('d', 5),
+                            padding=params.get('padding', 0.05),
+                        )
+                    elif method_name in ('adaptive_template', 'AdaptiveTemplate'):
+                        dim_models[dim_key] = vectorizers.fit_adaptive_template(
+                            dim_bcs,
+                            n_components=params.get('n_components', 25),
+                            random_state=params.get('random_state', 1),
+                        )
+                self._fitted_models[method_name] = dim_models
 
+        return self
+
+    def save_fitted_models(self, path: Union[str, Path]) -> None:
+        """Save fitted per-dimension vectorization models to disk."""
+        with open(path, 'wb') as f:
+            pickle.dump(self._fitted_models, f)
+
+    def load_fitted_models(self, path: Union[str, Path]) -> "FeatureExtractor":
+        """Load fitted per-dimension vectorization models from disk."""
+        with open(path, 'rb') as f:
+            self._fitted_models = pickle.load(f)
         return self
 
     def fit(
@@ -447,11 +494,24 @@ class FeatureExtractor:
         features: Dict[str, Any] = dict()
 
         for method_name in self.get_enabled_vectorization_methods():
-            method_params = self._vectorization_params.get(method_name, {})
+            method_params = dict(self._vectorization_params.get(method_name, {}))
             method_func: Callable[..., Any] = vectorizers.VECTORIZATION_METHODS[method_name]  # type: ignore[assignment,index]
+            fitted_by_dim = self._fitted_models.get(method_name, {})
 
             for dim_key, barcode in barcodes.items():
-                feature_vector = method_func(barcode, **method_params)
+                call_params = dict(method_params)
+                if method_name in _LEARNED_METHODS and dim_key in fitted_by_dim:
+                    fitted_val = fitted_by_dim[dim_key]
+                    if method_name in ('atol', 'Atol'):
+                        call_params['fitted_model'] = fitted_val
+                    elif method_name in ('template_function', 'TemplateFunction'):
+                        if fitted_val is not None:
+                            call_params['centers'] = fitted_val[0]
+                            call_params['delta'] = fitted_val[1]
+                    elif method_name in ('adaptive_template', 'AdaptiveTemplate'):
+                        call_params['fitted_ellipses'] = fitted_val
+
+                feature_vector = method_func(barcode, **call_params)
 
                 if isinstance(feature_vector, dict):
                     for feat_name, feat_value in feature_vector.items():
