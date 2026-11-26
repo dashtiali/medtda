@@ -198,3 +198,55 @@ class TestVectorizationMethodsDict:
         assert vectorizers.VECTORIZATION_METHODS['persistence_stats'] is vectorizers.VECTORIZATION_METHODS['PersStats']
         assert vectorizers.VECTORIZATION_METHODS['persistence_image'] is vectorizers.VECTORIZATION_METHODS['PersImage']
         assert vectorizers.VECTORIZATION_METHODS['persistence_landscape'] is vectorizers.VECTORIZATION_METHODS['PersLandscape']
+
+
+class TestFixedRangeSupport:
+    """Tests for shared sample_range / im_range parameters and warnings."""
+
+    @pytest.mark.parametrize("method_name", [
+        "betti_curve",
+        "entropy_summary",
+        "persistence_landscape",
+        "persistence_lifespan",
+        "persistence_silhouette",
+    ])
+    def test_sample_range_suppresses_warning_and_aligns_grid(self, method_name):
+        """Providing sample_range avoids per-image scaling warnings and aligns bins."""
+        func = vectorizers.VECTORIZATION_METHODS[method_name]
+        small_bar = np.array([[10.0, 50.0], [15.0, 40.0]])
+        large_bar = np.array([[0.0, 200.0], [10.0, 50.0]])
+
+        with pytest.warns(UserWarning, match="sample_range"):
+            func(small_bar, resolution=10)
+
+        import warnings
+        with warnings.catch_warnings(record=True) as recorded:
+            warnings.simplefilter("always")
+            v1 = func(small_bar, resolution=10, sample_range=[0.0, 200.0])
+            v2 = func(large_bar, resolution=10, sample_range=[0.0, 200.0])
+
+        assert not recorded
+        assert v1.shape == v2.shape
+        assert not np.allclose(v1, v2)
+
+    def test_persistence_image_im_range(self):
+        """Providing im_range avoids per-image scaling warnings for persistence_image."""
+        small_bar = np.array([[10.0, 50.0]])
+        with pytest.warns(UserWarning, match="im_range"):
+            vectorizers.persistence_image(small_bar, resolution=5)
+
+        import warnings
+        with warnings.catch_warnings(record=True) as recorded:
+            warnings.simplefilter("always")
+            vec = vectorizers.persistence_image(
+                small_bar, resolution=5, im_range=[0.0, 200.0, 0.0, 200.0]
+            )
+        assert not recorded
+        assert vec.shape == (25,)
+
+    def test_invalid_range_length_raises(self, sample_barcode):
+        """Invalid sample_range or im_range lengths raise ValueError."""
+        with pytest.raises(ValueError, match="sample_range"):
+            vectorizers.betti_curve(sample_barcode, sample_range=[0.0])
+        with pytest.raises(ValueError, match="im_range"):
+            vectorizers.persistence_image(sample_barcode, im_range=[0.0, 1.0])

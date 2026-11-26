@@ -6,12 +6,25 @@ TDA features from medical images.
 """
 
 import numpy as np
-from typing import Union, Optional, List, Dict, Tuple, Any, Callable
+from typing import Union, Optional, List, Dict, Tuple, Any, Callable, Sequence
 from pathlib import Path
 from collections import OrderedDict
 
 from .barcodeextractor import BarcodeExtractor, _UNSET
 from . import vectorizers
+
+
+_SAMPLE_RANGE_METHODS = {
+    'betti_curve', 'BettiCurve',
+    'entropy_summary', 'EntropySummary',
+    'persistence_landscape', 'PersLandscape',
+    'persistence_lifespan', 'PersLifespan',
+    'persistence_silhouette', 'PersSilhouette',
+}
+
+_IM_RANGE_METHODS = {
+    'persistence_image', 'PersImage',
+}
 
 
 class FeatureExtractor:
@@ -316,6 +329,103 @@ class FeatureExtractor:
             'vectorization_params': self._vectorization_params.copy()
         }
     
+    def fit_barcodes(
+        self,
+        barcodes_list: Sequence[Dict[str, np.ndarray]],
+    ) -> "FeatureExtractor":
+        """
+        Fit global vectorization domain bounds from precomputed barcodes.
+
+        Computes dataset-wide filtration and persistence bounds across all
+        provided barcode dictionaries and stores ``sample_range`` / ``im_range``
+        for any enabled grid-based vectorization methods.
+
+        Parameters
+        ----------
+        barcodes_list : sequence of dict
+            Sequence of barcode dictionaries (e.g., returned by
+            ``BarcodeExtractor.execute``), mapping dimension keys to
+            ``(n_features, 2)`` arrays.
+
+        Returns
+        -------
+        self : FeatureExtractor
+            Fitted extractor instance.
+        """
+        arrays = [
+            np.asarray(bc, dtype=np.float64)
+            for barcodes in barcodes_list
+            for bc in barcodes.values()
+            if np.size(bc) > 0
+        ]
+        if not arrays:
+            raise ValueError(
+                "Cannot fit vectorization ranges: all provided barcodes are empty."
+            )
+
+        all_bars = np.vstack(arrays)
+        b_min = float(np.min(all_bars[:, 0]))
+        b_max = float(np.max(all_bars[:, 0]))
+        d_max = float(np.max(all_bars[:, 1]))
+        lifespans = all_bars[:, 1] - all_bars[:, 0]
+        p_min = float(np.min(lifespans))
+        p_max = float(np.max(lifespans))
+
+        for method_name in self._vectorization_methods:
+            if method_name in _SAMPLE_RANGE_METHODS:
+                self._vectorization_params[method_name]['sample_range'] = [b_min, d_max]
+            elif method_name in _IM_RANGE_METHODS:
+                self._vectorization_params[method_name]['im_range'] = [
+                    b_min, b_max, p_min, p_max
+                ]
+
+        return self
+
+    def fit(
+        self,
+        images: Sequence[Union[str, Path, np.ndarray]],
+        masks: Optional[Sequence[Optional[Union[str, Path, np.ndarray]]]] = None,
+        labels: Optional[Sequence[Optional[int]]] = None,
+    ) -> "FeatureExtractor":
+        """
+        Fit global vectorization domain bounds across a dataset of images.
+
+        Extracts barcodes for all provided images and sets shared
+        ``sample_range`` / ``im_range`` parameters on enabled grid-based
+        vectorizers so feature columns are comparable across images.
+
+        Parameters
+        ----------
+        images : sequence of str, Path, or numpy.ndarray
+            Input images.
+        masks : sequence of str, Path, numpy.ndarray, or None, optional
+            Optional masks aligned with ``images``.
+        labels : sequence of int or None, optional
+            Optional mask labels aligned with ``images``.
+
+        Returns
+        -------
+        self : FeatureExtractor
+            Fitted extractor instance.
+        """
+        n_images = len(images)
+        if masks is not None and len(masks) != n_images:
+            raise ValueError(
+                f"Length of masks ({len(masks)}) must match images ({n_images})."
+            )
+        if labels is not None and len(labels) != n_images:
+            raise ValueError(
+                f"Length of labels ({len(labels)}) must match images ({n_images})."
+            )
+
+        barcodes_list = []
+        for idx, image in enumerate(images):
+            mask = masks[idx] if masks is not None else None
+            label = labels[idx] if labels is not None else _UNSET
+            barcodes_list.append(self.barcode_extractor.execute(image, mask, label))  # type: ignore[arg-type]
+
+        return self.fit_barcodes(barcodes_list)
+
     def execute(
         self,
         image: Union[str, Path, np.ndarray],

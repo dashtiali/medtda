@@ -29,13 +29,60 @@ All methods support both snake_case names (e.g., 'persistence_stats') and
 PascalCase aliases (e.g., 'PersStats') for backward compatibility.
 """
 
-import numpy as np
+import warnings
 from copy import deepcopy
+from typing import List, Optional, Sequence
+import numpy as np
 from gudhi import representations
 from .extra_gudhi import Entropy, Lifespan
 
 
-def betti_curve(barcode, resolution=100):
+def _resolve_sample_range(
+    sample_range: Optional[Sequence[float]],
+    method_name: str,
+) -> List[float]:
+    """Validate sample_range or return [nan, nan] with a per-image scaling warning."""
+    if sample_range is None:
+        warnings.warn(
+            f"{method_name}: 'sample_range' is not set; domain will be auto-scaled "
+            "per barcode, which may make features incomparable across images. "
+            "Pass a fixed sample_range=(min, max) or call FeatureExtractor.fit() "
+            "for dataset-level consistency.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return [np.nan, np.nan]
+    if len(sample_range) != 2:
+        raise ValueError(
+            f"sample_range must have length 2 (min, max), got length {len(sample_range)}."
+        )
+    return [float(sample_range[0]), float(sample_range[1])]
+
+
+def _resolve_im_range(
+    im_range: Optional[Sequence[float]],
+    method_name: str,
+) -> List[float]:
+    """Validate im_range or return [nan]*4 with a per-image scaling warning."""
+    if im_range is None:
+        warnings.warn(
+            f"{method_name}: 'im_range' is not set; grid bounds will be auto-scaled "
+            "per barcode, which may make features incomparable across images. "
+            "Pass a fixed im_range=(b_min, b_max, p_min, p_max) or call "
+            "FeatureExtractor.fit() for dataset-level consistency.",
+            UserWarning,
+            stacklevel=3,
+        )
+        return [np.nan, np.nan, np.nan, np.nan]
+    if len(im_range) != 4:
+        raise ValueError(
+            "im_range must have length 4 (b_min, b_max, p_min, p_max), "
+            f"got length {len(im_range)}."
+        )
+    return [float(v) for v in im_range]
+
+
+def betti_curve(barcode, resolution=100, sample_range=None):
     """
     Compute Betti curve vectorization.
     
@@ -47,14 +94,21 @@ def betti_curve(barcode, resolution=100):
         Persistence diagram as n x 2 array (birth, death).
     resolution : int, default=100
         Number of sample points for the curve.
+    sample_range : sequence of float, optional
+        Fixed filtration domain [x_min, x_max] for sampling. If None,
+        auto-scales to the input barcode (with a warning).
         
     Returns
     -------
     numpy.ndarray
         Feature vector of length resolution.
     """
+    resolved_range = _resolve_sample_range(sample_range, "betti_curve")
     if np.size(barcode) > 0:
-        betti_curve_obj = representations.vector_methods.BettiCurve(resolution=resolution)
+        betti_curve_obj = representations.vector_methods.BettiCurve(
+            resolution=resolution,
+            sample_range=resolved_range,
+        )
         feature_vector = betti_curve_obj.fit_transform([barcode])[0]
     else:
         feature_vector = np.zeros(resolution)
@@ -62,7 +116,7 @@ def betti_curve(barcode, resolution=100):
     return feature_vector
 
 
-def entropy_summary(barcode, resolution=100):
+def entropy_summary(barcode, resolution=100, sample_range=None):
     """
     Compute entropy summary function vectorization.
     
@@ -74,14 +128,23 @@ def entropy_summary(barcode, resolution=100):
         Persistence diagram as n x 2 array (birth, death).
     resolution : int, default=100
         Number of sample points.
+    sample_range : sequence of float, optional
+        Fixed filtration domain [x_min, x_max] for sampling. If None,
+        auto-scales to the input barcode (with a warning).
         
     Returns
     -------
     numpy.ndarray
         Feature vector of length resolution.
     """
+    resolved_range = _resolve_sample_range(sample_range, "entropy_summary")
     if hasattr(barcode, 'shape') and (barcode.shape[0]) > 1:
-        ent = Entropy(mode='vector', resolution=resolution, normalized=False)
+        ent = Entropy(
+            mode='vector',
+            resolution=resolution,
+            normalized=False,
+            sample_range=resolved_range,
+        )
         feature_vector = ent.fit_transform([barcode]).flatten()
     else:
         feature_vector = np.zeros(resolution)
@@ -89,7 +152,7 @@ def entropy_summary(barcode, resolution=100):
     return feature_vector
 
 
-def persistence_image(barcode, bandwidth=0.2, resolution=20):
+def persistence_image(barcode, bandwidth=0.2, resolution=20, im_range=None):
     """
     Compute persistence image vectorization.
     
@@ -103,15 +166,23 @@ def persistence_image(barcode, bandwidth=0.2, resolution=20):
         Bandwidth for Gaussian kernel.
     resolution : int, default=20
         Resolution of the image (creates resolution x resolution grid).
+    im_range : sequence of float, optional
+        Fixed 2D grid bounds [b_min, b_max, p_min, p_max] in birth-persistence
+        coordinates. If None, auto-scales to the input barcode (with a warning).
         
     Returns
     -------
     numpy.ndarray
         Flattened feature vector of length resolution^2.
     """
+    resolved_range = _resolve_im_range(im_range, "persistence_image")
     res = [resolution, resolution]
     if np.size(barcode) > 0:
-        pers_img = representations.PersistenceImage(bandwidth=bandwidth, resolution=res)
+        pers_img = representations.PersistenceImage(
+            bandwidth=bandwidth,
+            resolution=res,
+            im_range=resolved_range,
+        )
         feature_vector = pers_img.fit_transform([barcode])[0]
     else:
         feature_vector = np.zeros(res[0] ** 2)
@@ -119,7 +190,7 @@ def persistence_image(barcode, bandwidth=0.2, resolution=20):
     return feature_vector
 
 
-def persistence_landscape(barcode, resolution=100, num_landscapes=5):
+def persistence_landscape(barcode, resolution=100, num_landscapes=5, sample_range=None):
     """
     Compute persistence landscape vectorization.
     
@@ -133,16 +204,21 @@ def persistence_landscape(barcode, resolution=100, num_landscapes=5):
         Number of sample points per landscape.
     num_landscapes : int, default=5
         Number of landscape functions to compute.
+    sample_range : sequence of float, optional
+        Fixed filtration domain [x_min, x_max] for sampling. If None,
+        auto-scales to the input barcode (with a warning).
         
     Returns
     -------
     numpy.ndarray
         Feature vector of length num_landscapes * resolution.
     """
+    resolved_range = _resolve_sample_range(sample_range, "persistence_landscape")
     if np.size(barcode) > 0:
         pers_land = representations.Landscape(
             resolution=resolution,
-            num_landscapes=num_landscapes
+            num_landscapes=num_landscapes,
+            sample_range=resolved_range,
         )
         feature_vector = pers_land.fit_transform([barcode])[0]
     else:
@@ -151,7 +227,7 @@ def persistence_landscape(barcode, resolution=100, num_landscapes=5):
     return feature_vector
 
 
-def persistence_lifespan(barcode, resolution=100):
+def persistence_lifespan(barcode, resolution=100, sample_range=None):
     """
     Compute persistence lifespan curve vectorization.
     
@@ -163,14 +239,18 @@ def persistence_lifespan(barcode, resolution=100):
         Persistence diagram as n x 2 array (birth, death).
     resolution : int, default=100
         Number of sample points.
+    sample_range : sequence of float, optional
+        Fixed filtration domain [x_min, x_max] for sampling. If None,
+        auto-scales to the input barcode (with a warning).
         
     Returns
     -------
     numpy.ndarray
         Feature vector of length resolution.
     """
+    resolved_range = _resolve_sample_range(sample_range, "persistence_lifespan")
     if np.size(barcode) > 0:
-        lfsp = Lifespan(resolution=resolution)
+        lfsp = Lifespan(resolution=resolution, sample_range=resolved_range)
         feature_vector = lfsp.fit_transform([barcode]).flatten()
     else:
         feature_vector = np.zeros(resolution)
@@ -178,7 +258,7 @@ def persistence_lifespan(barcode, resolution=100):
     return feature_vector
 
 
-def persistence_silhouette(barcode, resolution=100, weight=1):
+def persistence_silhouette(barcode, resolution=100, weight=1, sample_range=None):
     """
     Compute persistence silhouette vectorization.
     
@@ -192,16 +272,21 @@ def persistence_silhouette(barcode, resolution=100, weight=1):
         Number of sample points.
     weight : float, default=1
         Weight parameter for silhouette computation.
+    sample_range : sequence of float, optional
+        Fixed filtration domain [x_min, x_max] for sampling. If None,
+        auto-scales to the input barcode (with a warning).
         
     Returns
     -------
     numpy.ndarray
         Feature vector of length resolution.
     """
+    resolved_range = _resolve_sample_range(sample_range, "persistence_silhouette")
     if np.size(barcode) > 0:
         pers_silhouette = representations.vector_methods.Silhouette(
             resolution=resolution,
-            weight=lambda x: (x[1] - x[0]) ** weight
+            weight=lambda x: (x[1] - x[0]) ** weight,
+            sample_range=resolved_range,
         )
         feature_vector = pers_silhouette.fit_transform([barcode])[0]
     else:

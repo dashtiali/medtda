@@ -402,3 +402,41 @@ class TestFeatureExtractorExecute:
         extractor = FeatureExtractor()
         extractor.set_label(5)
         assert extractor.barcode_extractor.preprocessor.label == 5
+
+
+class TestFeatureExtractorFit:
+    """Tests for dataset-level fit and fit_barcodes on grid vectorizers."""
+
+    def test_fit_sets_global_ranges(self):
+        """fit() sets shared sample_range and im_range across images."""
+        import warnings
+
+        img1 = np.random.default_rng(0).uniform(0.0, 10.0, size=(16, 16))
+        img2 = np.random.default_rng(1).uniform(50.0, 100.0, size=(16, 16))
+
+        extractor = FeatureExtractor(
+            normalize=False,
+            vectorization_method=['BettiCurve', 'PersImage']
+        )
+        extractor.fit([img1, img2])
+
+        bc_params = extractor.get_vectorization_params('BettiCurve')
+        pi_params = extractor.get_vectorization_params('PersImage')
+        assert len(bc_params['sample_range']) == 2
+        assert len(pi_params['im_range']) == 4
+        assert bc_params['sample_range'][0] <= 10.0
+        assert bc_params['sample_range'][1] >= 50.0
+
+        with warnings.catch_warnings(record=True) as recorded:
+            warnings.simplefilter("always")
+            f1 = extractor.execute(img1)
+            f2 = extractor.execute(img2)
+
+        assert not recorded
+        assert set(f1.keys()) == set(f2.keys())
+
+    def test_fit_barcodes_empty_raises(self):
+        """fit_barcodes() raises ValueError when all barcodes are empty."""
+        extractor = FeatureExtractor(vectorization_method='BettiCurve')
+        with pytest.raises(ValueError, match="empty"):
+            extractor.fit_barcodes([{'H0': np.empty((0, 2))}])
