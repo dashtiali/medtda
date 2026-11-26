@@ -31,7 +31,7 @@ PascalCase aliases (e.g., 'PersStats') for backward compatibility.
 
 import warnings
 from copy import deepcopy
-from typing import List, Optional, Sequence
+from typing import List, Optional, Sequence, Union
 import numpy as np
 from gudhi import representations
 from .extra_gudhi import Entropy, Lifespan
@@ -152,7 +152,41 @@ def entropy_summary(barcode, resolution=100, sample_range=None):
     return feature_vector
 
 
-def persistence_image(barcode, bandwidth=0.2, resolution=20, im_range=None):
+def _resolve_bandwidth(
+    bandwidth: Union[float, str],
+    barcode: np.ndarray,
+    resolution: int,
+    resolved_range: List[float],
+) -> float:
+    """Resolve numeric bandwidth or compute pixel-scaled 'auto' bandwidth."""
+    if isinstance(bandwidth, str):
+        if bandwidth != "auto":
+            raise ValueError(
+                f"bandwidth must be a positive number or 'auto', got {bandwidth!r}."
+            )
+        if not any(np.isnan(resolved_range)):
+            b_span = abs(resolved_range[1] - resolved_range[0])
+            p_span = abs(resolved_range[3] - resolved_range[2])
+            span = max(b_span, p_span)
+        elif np.size(barcode) > 0:
+            lifespans = barcode[:, 1] - barcode[:, 0]
+            span = max(float(np.ptp(barcode[:, 0])), float(np.ptp(lifespans)))
+        else:
+            span = 0.0
+        return float(span / float(resolution)) if span > 0 else 0.2
+    if isinstance(bandwidth, bool) or not isinstance(bandwidth, (int, float)) or bandwidth <= 0:
+        raise ValueError(
+            f"bandwidth must be a positive number or 'auto', got {bandwidth!r}."
+        )
+    return float(bandwidth)
+
+
+def persistence_image(
+    barcode,
+    bandwidth: Union[float, str] = 0.2,
+    resolution: int = 20,
+    im_range=None,
+):
     """
     Compute persistence image vectorization.
     
@@ -162,8 +196,9 @@ def persistence_image(barcode, bandwidth=0.2, resolution=20, im_range=None):
     ----------
     barcode : numpy.ndarray
         Persistence diagram as n x 2 array (birth, death).
-    bandwidth : float, default=0.2
-        Bandwidth for Gaussian kernel.
+    bandwidth : float or {'auto'}, default=0.2
+        Bandwidth for Gaussian kernel. If 'auto', sets bandwidth to
+        ``max(b_max - b_min, p_max - p_min) / resolution`` (one grid pixel).
     resolution : int, default=20
         Resolution of the image (creates resolution x resolution grid).
     im_range : sequence of float, optional
@@ -176,10 +211,11 @@ def persistence_image(barcode, bandwidth=0.2, resolution=20, im_range=None):
         Flattened feature vector of length resolution^2.
     """
     resolved_range = _resolve_im_range(im_range, "persistence_image")
+    resolved_bw = _resolve_bandwidth(bandwidth, barcode, resolution, resolved_range)
     res = [resolution, resolution]
     if np.size(barcode) > 0:
         pers_img = representations.PersistenceImage(
-            bandwidth=bandwidth,
+            bandwidth=resolved_bw,
             resolution=res,
             im_range=resolved_range,
         )

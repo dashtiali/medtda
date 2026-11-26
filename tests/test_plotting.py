@@ -540,3 +540,17 @@ class TestPlottingEdgeCases:
         ax = plot_persistence_diagram(barcode)
         assert ax is not None
         plt.close()
+
+
+def test_import_does_not_mutate_rcparams():
+    """Importing medtda.plotting must not overwrite global matplotlib rcParams."""
+    import importlib
+    import medtda.plotting as plotting_mod
+
+    plt.rcdefaults()
+    before = dict(plt.rcParams)
+    importlib.reload(plotting_mod)
+    after = dict(plt.rcParams)
+
+    assert before["axes.facecolor"] == after["axes.facecolor"]
+    assert before["axes.grid"] == after["axes.grid"]

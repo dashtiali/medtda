@@ -440,3 +440,16 @@ class TestFeatureExtractorFit:
         extractor = FeatureExtractor(vectorization_method='BettiCurve')
         with pytest.raises(ValueError, match="empty"):
             extractor.fit_barcodes([{'H0': np.empty((0, 2))}])
+
+    def test_fit_with_auto_bandwidth(self):
+        """PersImage with bandwidth='auto' works seamlessly after fit()."""
+        img1 = np.random.default_rng(0).uniform(-1000.0, 200.0, size=(16, 16))
+        img2 = np.random.default_rng(1).uniform(-800.0, 300.0, size=(16, 16))
+
+        extractor = FeatureExtractor(normalize=False, vectorization_method='PersImage')
+        extractor.set_vectorization_params('PersImage', bandwidth='auto', resolution=10)
+        extractor.fit([img1, img2])
+
+        feats = extractor.execute(img1)
+        assert len(feats) > 0
+        assert all(np.isfinite(v) for v in feats.values())

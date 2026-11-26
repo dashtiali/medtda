@@ -24,11 +24,6 @@ except ImportError:
     )
 
 
-# Set default theme on module import
-if SEABORN_AVAILABLE:
-    sns.set_theme(style='darkgrid')
-
-
 def plot_persistence_diagram(
     barcodes: Union[np.ndarray, Dict[str, np.ndarray]],
     dimensions: Optional[List[int]] = None,

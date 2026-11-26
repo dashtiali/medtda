@@ -250,3 +250,19 @@ class TestFixedRangeSupport:
             vectorizers.betti_curve(sample_barcode, sample_range=[0.0])
         with pytest.raises(ValueError, match="im_range"):
             vectorizers.persistence_image(sample_barcode, im_range=[0.0, 1.0])
+
+    def test_persistence_image_auto_bandwidth(self):
+        """bandwidth='auto' scales smoothly on large HU-like ranges."""
+        hu_bar = np.array([[-1000.0, 200.0], [-500.0, 100.0], [0.0, 150.0]])
+        vec = vectorizers.persistence_image(
+            hu_bar,
+            bandwidth="auto",
+            resolution=20,
+            im_range=[-1000.0, 200.0, 0.0, 1200.0],
+        )
+        assert vec.shape == (400,)
+        assert np.all(np.isfinite(vec))
+        assert np.count_nonzero(vec) > 50
+
+        with pytest.raises(ValueError, match="bandwidth"):
+            vectorizers.persistence_image(hu_bar, bandwidth="invalid", im_range=[0, 1, 0, 1])
