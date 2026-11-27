@@ -785,6 +785,85 @@ class TestIntegration:
         save_config(args_cli, temp_dir / "rs_config.yaml")
         assert load_config(str(temp_dir / "rs_config.yaml"))['vectorization']['random_state'] == 3
 
+    def test_batch_method_params_applied_saved_and_reused(self, temp_dir):
+        """Test per-method params from the config reach vectorizers and the saved config."""
+        from PIL import Image
+
+        rng = np.random.default_rng(3)
+        rows = []
+        for idx in range(3):
+            img_path = temp_dir / f"mp_{idx}.png"
+            Image.fromarray(rng.integers(0, 255, size=(24, 24), dtype=np.uint8)).save(img_path)
+            rows.append({'id': f'c_{idx}', 'image_path': str(img_path)})
+        csv_path = temp_dir / "mp_cases.csv"
+        pd.DataFrame(rows).to_csv(csv_path, index=False)
+
+        method_params = {
+            'persistence_curve': {'curve': 'normalized_life', 'resolution': 7, 'sigma': 2.0},
+            'topological_vector': {'threshold': 3},
+        }
+        cfg_path = temp_dir / "mp_config.yaml"
+        with open(cfg_path, 'w') as f:
+            yaml.dump({'vectorization': {
+                'methods': ['persistence_curve', 'topological_vector'],
+                'method_params': method_params,
+            }}, f)
+
+        train_dir = temp_dir / "mp_train"
+        with patch('sys.argv', [
+            'medtda', str(csv_path), '--config', str(cfg_path),
+            '--output-dir', str(train_dir), '--quiet',
+        ]):
+            assert main() == 0
+
+        df = pd.read_csv(train_dir / "batch_features.csv")
+        assert (df['status'] == 'success').all()
+        assert len([c for c in df.columns if c.startswith('persistence_curve_H0_')]) == 7
+        assert len([c for c in df.columns if c.startswith('topological_vector_H0_')]) == 3
+
+        saved_cfg = load_config(str(train_dir / "batch_config.yaml"))
+        assert saved_cfg['vectorization']['method_params'] == method_params
+
+        reuse_dir = temp_dir / "mp_reuse"
+        with patch('sys.argv', [
+            'medtda', str(csv_path), '--config', str(train_dir / "batch_config.yaml"),
+            '--output-dir', str(reuse_dir), '--quiet',
+        ]):
+            assert main() == 0
+        df_reuse = pd.read_csv(reuse_dir / "batch_features.csv")
+        pd.testing.assert_frame_equal(df, df_reuse)
+
+    @pytest.mark.parametrize("method_params, message", [
+        (['threshold'], "must be a mapping of method name"),
+        ({'betti_curve': {'resolution': 5}}, "not in the enabled methods"),
+        ({'topological_vector': 5}, "must be a mapping of parameter"),
+        ({'topological_vector': {'treshold': 5}}, "unknown parameter 'treshold'"),
+        ({'persistence_curve': {'sample_range': [0, 1]}}, "cannot set 'sample_range'"),
+        ({'atol': {'fitted_model': 'x.pkl'}}, "cannot set 'fitted_model'"),
+    ])
+    def test_method_params_validation(self, sample_image_file, temp_dir, method_params, message):
+        """Test that malformed method_params fail before processing starts."""
+        parser = create_parser()
+        args = parser.parse_args([
+            str(sample_image_file), '--output-dir', str(temp_dir),
+            '--methods', 'topological_vector', 'persistence_curve', 'atol',
+        ])
+        args = merge_config_with_args(
+            {'vectorization': {'method_params': method_params}}, args
+        )
+        with pytest.raises(ValueError, match=message):
+            validate_args(args)
+
+    def test_method_params_default_saved_as_none(self, sample_image_file, temp_dir):
+        """Test that configs without method_params save and validate cleanly."""
+        parser = create_parser()
+        args = parser.parse_args([str(sample_image_file), '--output-dir', str(temp_dir)])
+        args = merge_config_with_args({}, args)
+        validate_args(args)
+        save_config(args, temp_dir / "plain_config.yaml")
+        saved = load_config(str(temp_dir / "plain_config.yaml"))
+        assert saved['vectorization']['method_params'] is None
+
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])

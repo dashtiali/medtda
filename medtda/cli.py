@@ -6,6 +6,7 @@ medical images, supporting both single-file and batch processing modes.
 """
 
 import argparse
+import inspect
 import os
 import pickle
 import sys
@@ -13,7 +14,7 @@ import traceback
 import yaml
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 import pandas as pd
 from tqdm import tqdm
@@ -24,6 +25,7 @@ from .featureextractor import (
     _IM_RANGE_METHODS,
     _LEARNED_METHODS,
 )
+from .vectorizers import VECTORIZATION_METHODS
 from .__version__ import __version__
 
 
@@ -67,6 +69,13 @@ Examples:
   # Or fit on a training CSV, then apply the saved fit to a test CSV
   medtda train.csv --output-dir ./train --methods betti_curve atol
   medtda test.csv --output-dir ./test --config ./train/batch_config.yaml
+
+  # Per-method parameters are set in the config file, e.g.:
+  #   vectorization:
+  #     methods: [persistence_curve, topological_vector]
+  #     method_params:
+  #       persistence_curve: {curve: normalized_life, sigma: 0.05}
+  #       topological_vector: {threshold: 20}
 
   # Advanced preprocessing
   medtda image.nii.gz --output-dir ./results \\
@@ -243,8 +252,9 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         default=None,
         metavar=('MIN', 'MAX'),
         help='Fixed filtration domain [min, max] for 1D curve vectorizers '
-             '(betti_curve, entropy_summary, persistence_landscape, '
-             'persistence_lifespan, persistence_silhouette)'
+             '(betti_curve, entropy_summary, persistence_curve, '
+             'persistence_landscape, persistence_lifespan, '
+             'persistence_silhouette)'
     )
 
     vec_group.add_argument(
@@ -463,6 +473,10 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
         if rs is not None:
             args.random_state = int(rs)
 
+    if getattr(args, 'method_params', None) is None and 'method_params' in vectorization:
+        # Config-only option (no CLI flag); validated in validate_args()
+        args.method_params = vectorization['method_params']
+
     # Merge parallelization options
     if args.workers == 1 and 'workers' in parallel_config:
         # Only override if still at default
@@ -480,6 +494,72 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
         args.quiet = True
     
     return args
+
+
+# Parameters set by dedicated config keys or by fitting, not by method_params
+_RESERVED_METHOD_PARAMS = {
+    'sample_range': "use the 'sample_range' key or --sample-range instead",
+    'im_range': "use the 'im_range' key or --im-range instead",
+    'fitted_model': "set by fitting; use the 'fitted_model' key for a saved fit",
+    'fitted_ellipses': "set by fitting; use the 'fitted_model' key for a saved fit",
+    'centers': "set by fitting; use the 'fitted_model' key for a saved fit",
+    'delta': "set by fitting; use the 'fitted_model' key for a saved fit",
+}
+
+
+def _validate_method_params(method_params: Any, methods: List[str]) -> None:
+    """
+    Validate the 'method_params' section of a configuration file.
+
+    Parameters
+    ----------
+    method_params : dict or None
+        Mapping of method name to a dictionary of parameters for that method.
+    methods : list of str
+        Enabled vectorization method names.
+
+    Raises
+    ------
+    ValueError
+        If the section is malformed, names a method that is not enabled, or
+        sets a parameter the method does not accept.
+    """
+    if method_params is None:
+        return
+    if not isinstance(method_params, dict):
+        raise ValueError(
+            "'method_params' must be a mapping of method name to parameters, "
+            f"got {type(method_params).__name__}"
+        )
+    for method, params in method_params.items():
+        if method not in methods:
+            raise ValueError(
+                f"'method_params' sets parameters for '{method}', which is not "
+                f"in the enabled methods ({', '.join(methods)})"
+            )
+        if params is None:
+            continue
+        if not isinstance(params, dict):
+            raise ValueError(
+                f"'method_params' for '{method}' must be a mapping of parameter "
+                f"names to values, got {type(params).__name__}"
+            )
+        func = cast(Optional[Callable[..., Any]], VECTORIZATION_METHODS.get(method))
+        if func is None:
+            raise ValueError(f"Unknown vectorization method: '{method}'")
+        accepted = list(inspect.signature(func).parameters)[1:]
+        for name in params:
+            if name in _RESERVED_METHOD_PARAMS:
+                raise ValueError(
+                    f"'method_params' for '{method}' cannot set '{name}': "
+                    f"{_RESERVED_METHOD_PARAMS[name]}"
+                )
+            if name not in accepted:
+                allowed = [p for p in accepted if p not in _RESERVED_METHOD_PARAMS]
+                raise ValueError(
+                    f"'method_params' for '{method}' has unknown parameter "
+                    f"'{name}'. Accepted: {', '.join(allowed) or 'none'}"
+                )
 
 
 def validate_args(args: argparse.Namespace) -> None:
@@ -542,6 +622,9 @@ def validate_args(args: argparse.Namespace) -> None:
     if args.roi_padding < 0:
         raise ValueError(f"ROI padding must be non-negative (got {args.roi_padding})")
     
+    # Validate per-method vectorization parameters from the config file
+    _validate_method_params(getattr(args, 'method_params', None), args.methods)
+
     # Validate verbosity flags
     if args.verbose and args.quiet:
         raise ValueError("Cannot use both --verbose and --quiet flags")
@@ -631,6 +714,7 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
             'fitted_model': getattr(args, 'fitted_model', None),
             'fit_split': getattr(args, 'fit_split', None),
             'random_state': getattr(args, 'random_state', 1),
+            'method_params': getattr(args, 'method_params', None),
         },
         'output': {
             'output_dir': str(args.output_dir),
@@ -664,6 +748,11 @@ def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
         vectorization_method=args.methods,
         random_state=getattr(args, 'random_state', 1),
     )
+
+    method_params = getattr(args, 'method_params', None) or {}
+    for method, params in method_params.items():
+        if params:
+            extractor.set_vectorization_params(method, **params)
 
     sample_range = getattr(args, 'sample_range', None)
     im_range = getattr(args, 'im_range', None)
