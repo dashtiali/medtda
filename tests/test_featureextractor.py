@@ -233,6 +233,21 @@ class TestFeatureExtractorExecute:
             assert feat_name.startswith('PersStats_H')
             assert '_' in feat_name
     
+    def test_execute_topological_vector(self):
+        """Test execute with the topological vector method and its threshold."""
+        extractor = FeatureExtractor(
+            normalize=False,
+            vectorization_method='topological_vector'
+        )
+        extractor.set_vectorization_params('topological_vector', threshold=4)
+
+        image = np.random.default_rng(0).random((20, 20))
+        features = extractor.execute(image)
+
+        h0 = [k for k in features if k.startswith('topological_vector_H0_')]
+        assert len(h0) == 4
+        assert all(np.isfinite(features[k]) for k in features)
+
     def test_execute_with_return_barcodes(self):
         """Test execute with return_barcodes=True."""
         extractor = FeatureExtractor(

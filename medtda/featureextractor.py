@@ -93,7 +93,8 @@ class FeatureExtractor:
         Options: 'AdaptiveTemplate', 'Atol', 'BettiCurve',
         'CarlssonCoordinates', 'ComplexPolynomial', 'EntropySummary',
         'PersStats', 'PersTropicalCoordinates', 'PersLandscape',
-        'PersImage', 'PersLifespan', 'PersSilhouette', 'TemplateFunction'
+        'PersImage', 'PersLifespan', 'PersSilhouette', 'TemplateFunction',
+        'TopologicalVector'
     random_state : int, default=1
         Random seed used by stochastic vectorization methods ('Atol',
         'AdaptiveTemplate') when fitting. A 'random_state' set through

@@ -27,6 +27,7 @@ Available Methods
 - persistence_stats : Comprehensive statistical features
 - persistence_tropical_coordinates : Tropical polynomial features
 - template_function : Tent-grid template function features
+- topological_vector : Sorted pairwise point signature (Carrière et al.)
 
 Note
 ----
@@ -595,6 +596,108 @@ def _clean_barcode(barcode: np.ndarray) -> np.ndarray:
     return arr[mask]
 
 
+def _top_pair_values(
+    points: np.ndarray,
+    half_life: np.ndarray,
+    counts: np.ndarray,
+    k: int,
+) -> np.ndarray:
+    """
+    Return the k largest pair values min(||x - y||_inf, h_x, h_y), zero-padded.
+
+    ``points`` are distinct diagram points and ``counts`` their multiplicities;
+    a pair of distinct points occurs ``counts[i] * counts[j]`` times, and pairs
+    of identical points have value 0.
+    """
+    n = points.shape[0]
+    best_vals: np.ndarray = np.empty(0, dtype=float)
+    best_wts: np.ndarray = np.empty(0, dtype=np.int64)
+    # Rows are processed in blocks so memory stays O(block * n) for large n.
+    block = max(1, 2_000_000 // max(n, 1))
+    cols = np.arange(n)
+    for start in range(0, n - 1, block):
+        rows = np.arange(start, min(start + block, n - 1))
+        diff = np.abs(points[rows, None, :] - points[None, :, :]).max(axis=2)
+        values = np.minimum(diff, np.minimum(half_life[rows, None], half_life[None, :]))
+        upper = cols[None, :] > rows[:, None]
+        weights = np.minimum(counts[rows, None] * counts[None, :], k)
+        best_vals = np.concatenate((best_vals, values[upper]))
+        best_wts = np.concatenate((best_wts, weights[upper]))
+        # Each entry occurs at least once, so the k largest entries suffice.
+        if best_vals.size > k:
+            keep = np.argpartition(best_vals, best_vals.size - k)[-k:]
+            best_vals, best_wts = best_vals[keep], best_wts[keep]
+    order = np.argsort(best_vals)[::-1]
+    top = np.repeat(best_vals[order], best_wts[order])[:k]
+    out = np.zeros(k, dtype=float)
+    out[:top.size] = top
+    return out
+
+
+def topological_vector(
+    barcode: np.ndarray,
+    threshold: int = 10,
+) -> np.ndarray:
+    """
+    Compute topological vector vectorization.
+
+    Implements the stable topological signature of Carrière, Oudot and
+    Ovsjanikov (2015): for every pair of diagram points x, y the value
+    ``min(||x - y||_inf, d(x, diagonal), d(y, diagonal))`` is computed and the
+    ``threshold`` largest values are returned in decreasing order. Only the
+    most persistent points are paired, so memory stays small for diagrams
+    with many bars, unlike the full pairwise matrix used by GUDHI's
+    ``TopologicalVector``.
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    threshold : int, default=10
+        Number of pair values to keep (output vector length).
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length ``threshold`` in decreasing order, zero-padded
+        when the diagram has fewer than ``threshold`` point pairs.
+
+    Notes
+    -----
+    A pair that includes a point outside the m most persistent points has a
+    value of at most the (m+1)-th largest distance to the diagonal. The top m
+    points are therefore enough once the ``threshold``-th largest value among
+    them reaches that bound; m is doubled until this holds, so the result is
+    exact. Repeated points, common for integer-valued images, are merged and
+    counted, since a pair of identical points has value 0.
+    """
+    if isinstance(threshold, bool) or not isinstance(threshold, int) or threshold < 1:
+        raise ValueError(f"threshold must be a positive integer, got {threshold!r}.")
+
+    clean = _clean_barcode(barcode)
+    if clean.shape[0] < 2:
+        return np.zeros(threshold, dtype=float)
+
+    points, counts = np.unique(clean, axis=0, return_counts=True)
+    n_points = points.shape[0]
+    if n_points < 2:
+        return np.zeros(threshold, dtype=float)
+
+    half_life = 0.5 * (points[:, 1] - points[:, 0])
+    order = np.argsort(half_life, kind='stable')[::-1]
+    points, counts, half_life = points[order], counts[order], half_life[order]
+
+    m = 2
+    while m * (m - 1) // 2 < threshold:
+        m += 1
+    while True:
+        m = min(m, n_points)
+        top = _top_pair_values(points[:m], half_life[:m], counts[:m], threshold)
+        if m == n_points or top[-1] >= half_life[m]:
+            return top
+        m *= 2
+
+
 def fit_atol(
     barcodes_list: Sequence[np.ndarray],
     n_clusters: int = 2,
@@ -926,6 +1029,7 @@ VECTORIZATION_METHODS = {
     'persistence_stats': persistence_stats,
     'persistence_tropical_coordinates': persistence_tropical_coordinates,
     'template_function': template_function,
+    'topological_vector': topological_vector,
     # Backward compatibility aliases (PascalCase/original names)
     'AdaptiveTemplate': adaptive_template,
     'Atol': atol,
@@ -940,4 +1044,5 @@ VECTORIZATION_METHODS = {
     'PersStats': persistence_stats,
     'PersTropicalCoordinates': persistence_tropical_coordinates,
     'TemplateFunction': template_function,
+    'TopologicalVector': topological_vector,
 }

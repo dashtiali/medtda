@@ -240,6 +240,78 @@ class TestComplexPolynomial:
             vectorizers.complex_polynomial(sample_barcode, polynomial_type="X")
 
 
+class TestTopologicalVector:
+    """Tests for topological vector vectorization."""
+
+    @staticmethod
+    def _reference(barcode, threshold):
+        # The extra_gudhi copy follows the paper definition (pair value bounded
+        # by both points' persistence); GUDHI 3.11 bounds it by only one point.
+        from medtda.extra_gudhi import TopologicalVector
+        return TopologicalVector(threshold=threshold).fit_transform([barcode])[0]
+
+    def test_with_valid_barcode(self, sample_barcode):
+        """Test output shape, order and finiteness."""
+        result = vectorizers.topological_vector(sample_barcode, threshold=5)
+        assert result.shape == (5,)
+        assert np.issubdtype(result.dtype, np.floating)
+        assert np.all(np.isfinite(result))
+        assert np.all(np.diff(result) <= 0)
+
+    @pytest.mark.parametrize("threshold", [1, 3, 10, 50])
+    def test_matches_gudhi(self, threshold):
+        """Test agreement with GUDHI's TopologicalVector."""
+        rng = np.random.default_rng(0)
+        births = rng.uniform(0, 1, 40)
+        barcode = np.column_stack((births, births + rng.exponential(0.2, 40)))
+        result = vectorizers.topological_vector(barcode, threshold=threshold)
+        expected = self._reference(barcode, threshold)
+        np.testing.assert_allclose(result, expected)
+
+    def test_large_diagram_matches_gudhi(self):
+        """Test that pruning to the most persistent points stays exact."""
+        rng = np.random.default_rng(1)
+        births = rng.uniform(0, 1, 1500)
+        barcode = np.column_stack((births, births + rng.exponential(0.05, 1500)))
+        result = vectorizers.topological_vector(barcode, threshold=20)
+        expected = self._reference(barcode, 20)
+        np.testing.assert_allclose(result, expected)
+
+    def test_repeated_points_match_reference(self):
+        """Test exactness when bars repeat, as in integer-valued images."""
+        rng = np.random.default_rng(2)
+        births = rng.integers(0, 6, 300).astype(float)
+        barcode = np.column_stack((births, births + rng.integers(1, 4, 300)))
+        result = vectorizers.topological_vector(barcode, threshold=30)
+        expected = self._reference(barcode, 30)
+        np.testing.assert_allclose(result, expected)
+
+    def test_identical_points_give_zeros(self):
+        """Test that pairs of identical points contribute zero."""
+        barcode = np.tile([[10.0, 11.0]], (5000, 1))
+        result = vectorizers.topological_vector(barcode, threshold=5)
+        assert np.all(result == 0)
+
+    def test_with_empty_barcode(self, empty_barcode):
+        """Test topological vector with empty barcode."""
+        result = vectorizers.topological_vector(empty_barcode, threshold=6)
+        assert result.shape == (6,)
+        assert np.all(result == 0)
+
+    def test_few_points_are_zero_padded(self):
+        """Test zero padding when there are fewer pairs than threshold."""
+        barcode = np.array([[0.0, 1.0], [0.2, 0.8], [0.5, 0.5]])
+        result = vectorizers.topological_vector(barcode, threshold=4)
+        # Diagonal point is dropped; one pair remains: min(0.2, 0.5, 0.3) = 0.2
+        np.testing.assert_allclose(result, [0.2, 0.0, 0.0, 0.0])
+
+    def test_invalid_threshold_raises(self, sample_barcode):
+        """Test validation of threshold."""
+        for bad in (0, -1, 2.5, True):
+            with pytest.raises(ValueError):
+                vectorizers.topological_vector(sample_barcode, threshold=bad)
+
+
 class TestAtol:
     """Tests for ATOL vectorization."""
 
@@ -362,6 +434,7 @@ class TestVectorizationMethodsDict:
             'persistence_stats',
             'persistence_tropical_coordinates',
             'template_function',
+            'topological_vector',
             # PascalCase aliases for backward compatibility
             'AdaptiveTemplate',
             'Atol',
@@ -376,6 +449,7 @@ class TestVectorizationMethodsDict:
             'PersStats',
             'PersTropicalCoordinates',
             'TemplateFunction',
+            'TopologicalVector',
         }
         assert set(vectorizers.VECTORIZATION_METHODS.keys()) == expected_methods
 

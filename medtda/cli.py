@@ -224,7 +224,8 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
              'adaptive_template, atol, betti_curve, carlsson_coordinates, '
              'complex_polynomial, persistence_image, persistence_landscape, '
              'entropy_summary, persistence_silhouette, persistence_lifespan, '
-             'persistence_tropical_coordinates, template_function '
+             'persistence_tropical_coordinates, template_function, '
+             'topological_vector '
              '(default: persistence_stats)'
     )
     
