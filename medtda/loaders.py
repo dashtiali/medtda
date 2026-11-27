@@ -2,7 +2,7 @@
 Image and mask loading module for MedTDA.
 
 This module provides functions to load medical images and masks from various
-file formats, supporting 2D (PNG, JPG, JPEG, TIFF, PGM) and 3D/4D (NIfTI, NRRD, MHA, MHD) formats.
+file formats, supporting 2D (PNG, JPG, JPEG, TIFF, PGM) and 3D/4D (NIfTI, NRRD, MHA, MHD, DICOM) formats.
 """
 
 import numpy as np
@@ -29,6 +29,7 @@ def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
     Supports:
     - 2D formats: PNG, JPG, JPEG, TIFF, PGM
     - 3D/4D formats: NIfTI (.nii, .nii.gz), NRRD (.nrrd), MHA (.mha), MHD (.mhd)
+    - DICOM: single files (.dcm, .dicom) and DICOM series directories
     
     Parameters
     ----------
@@ -58,7 +59,11 @@ def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
     
     if not path.exists():
         raise FileNotFoundError(f"Image file not found: {path}")
-    
+
+    # DICOM series directory
+    if path.is_dir():
+        return _load_dicom_series(path)
+
     # Determine file format by extension
     suffix = path.suffix.lower()
     if path.name.endswith('.nii.gz'):
@@ -68,15 +73,15 @@ def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
     if suffix in ['.png', '.jpg', '.jpeg', '.tiff', '.tif', '.bmp', '.pgm']:
         return _load_2d_image(path)
     
-    # 3D/4D formats
-    elif suffix in ['.nii', '.nii.gz', '.nrrd', '.mha', '.mhd']:
+    # 3D/4D and DICOM formats
+    elif suffix in ['.nii', '.nii.gz', '.nrrd', '.mha', '.mhd', '.dcm', '.dicom']:
         return _load_3d_image(path)
     
     else:
         raise ValueError(
             f"Unsupported file format: {suffix}. "
             f"Supported formats: PNG, JPG, JPEG, TIFF, PGM (2D); "
-            f"NIfTI, NRRD, MHA, MHD (3D/4D)"
+            f"NIfTI, NRRD, MHA, MHD, DICOM (3D/4D)"
         )
 
 
@@ -130,9 +135,15 @@ def _load_3d_image(path: Path) -> Tuple[np.ndarray, dict]:
         
         # Convert to float64
         image_array = image_array.astype(np.float64)
-        
+        spacing = sitk_image.GetSpacing()
+
+        # Single-slice DICOM files are returned as (1, H, W) by SimpleITK
+        if path.suffix.lower() in ('.dcm', '.dicom') and image_array.ndim == 3 and image_array.shape[0] == 1:
+            image_array = image_array[0]
+            spacing = spacing[:2]
+
         metadata = {
-            'spacing': sitk_image.GetSpacing(),
+            'spacing': spacing,
             'origin': sitk_image.GetOrigin(),
             'direction': sitk_image.GetDirection(),
             'dtype': str(image_array.dtype),
@@ -143,6 +154,39 @@ def _load_3d_image(path: Path) -> Tuple[np.ndarray, dict]:
         
     except Exception as e:
         raise ValueError(f"Error loading 3D/4D image from {path}: {str(e)}")
+
+
+def _load_dicom_series(path: Path) -> Tuple[np.ndarray, dict]:
+    """Load a 3D DICOM series from a directory using SimpleITK."""
+    if not SITK_AVAILABLE:
+        raise ImportError(
+            "SimpleITK is required for loading DICOM series. "
+            "Install with: pip install SimpleITK"
+        )
+
+    series_ids = sitk.ImageSeriesReader.GetGDCMSeriesIDs(str(path))
+    if not series_ids:
+        raise ValueError(f"No DICOM series found in directory: {path}")
+
+    try:
+        dicom_files = sitk.ImageSeriesReader.GetGDCMSeriesFileNames(
+            str(path), series_ids[0]
+        )
+        reader = sitk.ImageSeriesReader()
+        reader.SetFileNames(dicom_files)
+        sitk_image = reader.Execute()
+        image_array = sitk.GetArrayFromImage(sitk_image).astype(np.float64)
+
+        metadata = {
+            'spacing': sitk_image.GetSpacing(),
+            'origin': sitk_image.GetOrigin(),
+            'direction': sitk_image.GetDirection(),
+            'dtype': str(image_array.dtype),
+            'format': 'dicom_series',
+        }
+        return image_array, metadata
+    except Exception as e:
+        raise ValueError(f"Error loading DICOM series from {path}: {str(e)}")
 
 
 def load_mask(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:

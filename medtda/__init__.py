@@ -7,7 +7,7 @@ applications in medical imaging.
 Supported Formats
 -----------------
 - 2D images: PNG, JPG, JPEG, TIFF
-- 3D/4D images: NIfTI (.nii, .nii.gz), NRRD (.nrrd), MHA (.mha), MHD (.mhd)
+- 3D/4D images: NIfTI (.nii, .nii.gz), NRRD (.nrrd), MHA (.mha), MHD (.mhd), DICOM (.dcm, .dicom, series directories)
 
 Main modules:
 - ph_computer: Persistent homology computation

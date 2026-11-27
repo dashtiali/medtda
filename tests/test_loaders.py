@@ -203,3 +203,51 @@ class TestUnsupportedFormat:
             
             with pytest.raises(ValueError, match="Unsupported file format"):
                 load_image(fake_file)
+
+
+class TestLoadDicom:
+    """Tests for DICOM file and series directory loading."""
+
+    def test_load_single_2d_dicom(self):
+        """Test loading a single-slice 2D DICOM file."""
+        sitk = pytest.importorskip("SimpleITK")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            arr = np.arange(64, dtype=np.int16).reshape(8, 8)
+            img = sitk.GetImageFromArray(arr)
+            dcm_path = Path(tmpdir) / "slice.dcm"
+            sitk.WriteImage(img, str(dcm_path))
+
+            loaded, metadata = load_image(dcm_path)
+            assert loaded.shape == (8, 8)
+            assert metadata['format'] == '.dcm'
+            assert len(metadata['spacing']) == 2
+            np.testing.assert_allclose(loaded, arr.astype(np.float64))
+
+    def test_load_dicom_series_directory(self):
+        """Test loading a DICOM series from a directory."""
+        sitk = pytest.importorskip("SimpleITK")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            series_dir = Path(tmpdir) / "dicom_series"
+            series_dir.mkdir()
+            arr = np.arange(4 * 8 * 8, dtype=np.int16).reshape(4, 8, 8)
+            writer = sitk.ImageFileWriter()
+            writer.KeepOriginalImageUIDOn()
+            for z in range(4):
+                slice_img = sitk.GetImageFromArray(arr[z])
+                slice_img.SetMetaData("0020|000e", "1.2.3.4.5.6")
+                slice_img.SetMetaData("0020|0032", f"0\\0\\{z * 2.0}")
+                slice_img.SetMetaData("0020|0013", str(z + 1))
+                writer.SetFileName(str(series_dir / f"slice_{z:02d}.dcm"))
+                writer.Execute(slice_img)
+
+            loaded, metadata = load_image(series_dir)
+            assert loaded.shape == (4, 8, 8)
+            assert metadata['format'] == 'dicom_series'
+            assert len(metadata['spacing']) == 3
+
+    def test_empty_dicom_directory_raises(self):
+        """Test that an empty directory raises ValueError."""
+        pytest.importorskip("SimpleITK")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with pytest.raises(ValueError, match="No DICOM series found"):
+                load_image(tmpdir)
