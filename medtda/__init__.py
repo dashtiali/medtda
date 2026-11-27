@@ -16,6 +16,7 @@ Main modules:
 
 Main classes:
 - FeatureExtractor: Extract vectorized TDA features from medical images
+- BarcodeVectorizer: Scikit-learn transformer for vectorizing barcodes
 - BarcodeExtractor: Extract raw persistence barcodes
 - Preprocessor: Standalone image preprocessing
 
@@ -39,12 +40,14 @@ from . import loaders
 from . import preprocessor
 from . import barcodeextractor
 from . import featureextractor
+from . import barcodevectorizer
 from . import plotting
 
 # Import main classes
 from .preprocessor import Preprocessor
 from .barcodeextractor import BarcodeExtractor
 from .featureextractor import FeatureExtractor
+from .barcodevectorizer import BarcodeVectorizer
 
 # Import main plotting functions
 from .plotting import (
@@ -70,10 +73,12 @@ __all__ = [
     'preprocessor',
     'barcodeextractor',
     'featureextractor',
+    'barcodevectorizer',
     'plotting',
     'Preprocessor',
     'BarcodeExtractor',
     'FeatureExtractor',
+    'BarcodeVectorizer',
     'plot_persistence_diagram',
     'plot_barcode',
     'plot_betti_curve',
