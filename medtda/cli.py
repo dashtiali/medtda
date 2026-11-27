@@ -231,7 +231,8 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         metavar='METHOD',
         help='Vectorization method(s) to apply. Options: persistence_stats, '
              'adaptive_template, atol, betti_curve, carlsson_coordinates, '
-             'complex_polynomial, persistence_curve, persistence_image, '
+             'complex_polynomial, euler_characteristic_curve, persistence_curve, '
+             'persistence_image, '
              'persistence_landscape, '
              'entropy_summary, persistence_silhouette, persistence_lifespan, '
              'persistence_tropical_coordinates, template_function, '
@@ -252,7 +253,8 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         default=None,
         metavar=('MIN', 'MAX'),
         help='Fixed filtration domain [min, max] for 1D curve vectorizers '
-             '(betti_curve, entropy_summary, persistence_curve, '
+             '(betti_curve, entropy_summary, euler_characteristic_curve, '
+             'persistence_curve, '
              'persistence_landscape, persistence_lifespan, '
              'persistence_silhouette)'
     )

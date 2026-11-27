@@ -13,11 +13,13 @@ from collections import OrderedDict
 
 from .barcodeextractor import BarcodeExtractor, _UNSET
 from . import vectorizers
+from .base import warn_once
 
 
 _SAMPLE_RANGE_METHODS = {
     'betti_curve', 'BettiCurve',
     'entropy_summary', 'EntropySummary',
+    'euler_characteristic_curve', 'EulerCharacteristicCurve',
     'persistence_curve', 'PersCurve',
     'persistence_landscape', 'PersLandscape',
     'persistence_lifespan', 'PersLifespan',
@@ -32,6 +34,11 @@ _LEARNED_METHODS = {
     'atol', 'Atol',
     'template_function', 'TemplateFunction',
     'adaptive_template', 'AdaptiveTemplate',
+}
+
+# Methods that combine all homology dimensions into one vector
+_MULTI_DIMENSION_METHODS = {
+    'euler_characteristic_curve', 'EulerCharacteristicCurve',
 }
 
 # Methods with a random component (accept a ``random_state`` parameter)
@@ -93,7 +100,8 @@ class FeatureExtractor:
         Single method name or list of method names to apply.
         Options: 'AdaptiveTemplate', 'Atol', 'BettiCurve',
         'CarlssonCoordinates', 'ComplexPolynomial', 'EntropySummary',
-        'PersCurve', 'PersStats', 'PersTropicalCoordinates', 'PersLandscape',
+        'EulerCharacteristicCurve', 'PersCurve', 'PersStats',
+        'PersTropicalCoordinates', 'PersLandscape',
         'PersImage', 'PersLifespan', 'PersSilhouette', 'TemplateFunction',
         'TopologicalVector'
     random_state : int, default=1
@@ -563,6 +571,20 @@ class FeatureExtractor:
             method_params = dict(self._vectorization_params.get(method_name, {}))
             method_func: Callable[..., Any] = vectorizers.VECTORIZATION_METHODS[method_name]  # type: ignore[assignment,index]
             fitted_by_dim = self._fitted_models.get(method_name, {})
+
+            if method_name in _MULTI_DIMENSION_METHODS:
+                # One vector from all dimensions; feature names have no dimension key
+                if self.barcode_extractor.max_dimension != -1:
+                    warn_once(
+                        f"{method_name}: max_dimension is set to "
+                        f"{self.barcode_extractor.max_dimension}, so the curve may "
+                        "miss higher homology dimensions and differ from the Euler "
+                        "characteristic. Use max_dimension=-1 to compute all dimensions."
+                    )
+                feature_vector = method_func(barcodes, **method_params)
+                for i, feat_value in enumerate(feature_vector):
+                    features[f"{method_name}_f{i}"] = feat_value
+                continue
 
             for dim_key, barcode in barcodes.items():
                 call_params = dict(method_params)

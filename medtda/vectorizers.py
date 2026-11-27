@@ -20,6 +20,7 @@ Available Methods
 - carlsson_coordinates : Carlsson algebraic coordinate invariants
 - complex_polynomial : Complex polynomial coefficients from diagram roots
 - entropy_summary : Entropy-based summary function
+- euler_characteristic_curve : Alternating sum of Betti curves over all dimensions
 - persistence_curve : Persistence curve framework (Chung & Lawson), optional Gaussian smoothing
 - persistence_image : 2D image representation
 - persistence_landscape : Piecewise-linear landscape functions
@@ -465,13 +466,7 @@ def persistence_curve(
     t = np.linspace(lo, hi, resolution)
 
     if sigma is None:
-        # Each bar adds its weight from the first sample with t >= b up to
-        # (not including) the first sample with t >= d.
-        start = np.searchsorted(t, clean[:, 0], side='left')
-        stop = np.searchsorted(t, clean[:, 1], side='left')
-        delta = (np.bincount(start, weights=weights, minlength=resolution + 1)
-                 - np.bincount(stop, weights=weights, minlength=resolution + 1))
-        return np.cumsum(delta)[:resolution]
+        return _alive_sum(clean, weights, t)
 
     # Points are processed in blocks to keep memory at O(block * resolution).
     block = max(1, 2_000_000 // resolution)
@@ -480,6 +475,91 @@ def persistence_curve(
         window = (ndtr((t - part[:, :1]) / sigma)
                   * ndtr((part[:, 1:] - t) / sigma))
         out += weights[start_idx:start_idx + block] @ window
+    return out
+
+
+def _alive_sum(clean: np.ndarray, weights: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """Return sum of weights over bars with b <= t < d at each (sorted) sample t."""
+    # Each bar adds its weight from the first sample with t >= b up to
+    # (not including) the first sample with t >= d.
+    n_samples = t.shape[0]
+    start = np.searchsorted(t, clean[:, 0], side='left')
+    stop = np.searchsorted(t, clean[:, 1], side='left')
+    delta = (np.bincount(start, weights=weights, minlength=n_samples + 1)
+             - np.bincount(stop, weights=weights, minlength=n_samples + 1))
+    return np.cumsum(delta)[:n_samples]
+
+
+def euler_characteristic_curve(
+    barcodes: Dict[str, np.ndarray],
+    resolution: int = 100,
+    sample_range: Optional[Sequence[float]] = None,
+) -> np.ndarray:
+    """
+    Compute Euler characteristic curve vectorization.
+
+    The Euler characteristic curve is the alternating sum of the Betti curves
+    of all homology dimensions, ``chi(t) = sum_k (-1)^k beta_k(t)``, where
+    ``beta_k(t)`` counts the bars of dimension k with ``b <= t < d``
+    (Richardson and Werman, 2014; Chung and Lawson, 2022, Remark 5). Unlike
+    the other methods, it combines all dimensions into one curve.
+
+    Parameters
+    ----------
+    barcodes : dict of str to numpy.ndarray
+        Barcode dictionary mapping dimension keys (``'H0'``, ``'H1'``, ...)
+        to n x 2 arrays (birth, death).
+    resolution : int, default=100
+        Number of sample points for the curve.
+    sample_range : sequence of float, optional
+        Fixed filtration domain [x_min, x_max] for sampling. If None,
+        auto-scales to the input barcodes (with a warning).
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length resolution.
+
+    Notes
+    -----
+    The curve equals the Euler characteristic of the sublevel sets only when
+    all homology dimensions are computed (``max_dimension=-1``, the default).
+    Bars that never die are capped at the image maximum by the persistent
+    homology step, so a sample exactly at that maximum does not count them.
+    """
+    if isinstance(resolution, bool) or not isinstance(resolution, int) or resolution < 1:
+        raise ValueError(f"resolution must be a positive integer, got {resolution!r}.")
+    if not isinstance(barcodes, dict):
+        raise ValueError(
+            "euler_characteristic_curve needs a dictionary of barcodes for all "
+            f"homology dimensions (e.g. {{'H0': ..., 'H1': ...}}), got {type(barcodes).__name__}."
+        )
+
+    resolved_range = _resolve_sample_range(sample_range, "euler_characteristic_curve")
+    cleaned = {}
+    for key, barcode in barcodes.items():
+        if not (isinstance(key, str) and key[:1] == 'H' and key[1:].isdigit()):
+            raise ValueError(
+                f"Barcode keys must look like 'H0', 'H1', ...; got {key!r}."
+            )
+        cleaned[int(key[1:])] = _clean_barcode(barcode)
+
+    out = np.zeros(resolution, dtype=float)
+    non_empty = [bc for bc in cleaned.values() if bc.shape[0] > 0]
+    if not non_empty:
+        return out
+
+    lo, hi = resolved_range
+    if np.isnan(lo):
+        lo = float(min(np.min(bc[:, 0]) for bc in non_empty))
+    if np.isnan(hi):
+        hi = float(max(np.max(bc[:, 1]) for bc in non_empty))
+    t = np.linspace(lo, hi, resolution)
+
+    for dim, clean in cleaned.items():
+        if clean.shape[0] > 0:
+            sign = -1.0 if dim % 2 else 1.0
+            out += _alive_sum(clean, np.full(clean.shape[0], sign), t)
     return out
 
 
@@ -1167,6 +1247,7 @@ VECTORIZATION_METHODS = {
     'carlsson_coordinates': carlsson_coordinates,
     'complex_polynomial': complex_polynomial,
     'entropy_summary': entropy_summary,
+    'euler_characteristic_curve': euler_characteristic_curve,
     'persistence_curve': persistence_curve,
     'persistence_image': persistence_image,
     'persistence_landscape': persistence_landscape,
@@ -1183,6 +1264,7 @@ VECTORIZATION_METHODS = {
     'CarlssonCoordinates': carlsson_coordinates,
     'ComplexPolynomial': complex_polynomial,
     'EntropySummary': entropy_summary,
+    'EulerCharacteristicCurve': euler_characteristic_curve,
     'PersCurve': persistence_curve,
     'PersImage': persistence_image,
     'PersLandscape': persistence_landscape,

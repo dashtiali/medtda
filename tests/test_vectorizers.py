@@ -349,6 +349,62 @@ class TestPersistenceCurve:
             vectorizers.persistence_curve(sample_barcode, sigma=0)
 
 
+class TestEulerCharacteristicCurve:
+    """Tests for the Euler characteristic curve."""
+
+    @pytest.mark.parametrize("shape, n_levels, connectivity", [
+        ((30, 30), 8, 2),
+        ((12, 12, 12), 6, 3),
+    ])
+    def test_matches_direct_euler_number(self, shape, n_levels, connectivity):
+        """Test that the curve equals the Euler number of each sublevel set."""
+        from skimage.measure import euler_number
+        from medtda.ph_computer import compute_ph
+
+        rng = np.random.default_rng(0)
+        image = rng.integers(0, n_levels, shape).astype(float)
+        ph, _ = compute_ph(image, construction='T')
+        barcodes = {f'H{k}': ph[ph[:, 0] == k][:, 1:] for k in range(image.ndim)}
+
+        # Sample below the image maximum, where infinite bars are capped
+        levels = np.arange(n_levels - 1, dtype=float)
+        result = vectorizers.euler_characteristic_curve(
+            barcodes, resolution=len(levels), sample_range=[levels[0], levels[-1]]
+        )
+        expected = [euler_number(image <= t, connectivity=connectivity) for t in levels]
+        np.testing.assert_allclose(result, expected)
+
+    def test_alternating_sum_of_betti_curves(self, sample_barcode):
+        """Test chi = beta_0 - beta_1 + beta_2 on a fixed grid."""
+        barcodes = {'H0': sample_barcode, 'H1': sample_barcode[:3], 'H2': sample_barcode[:1]}
+        kwargs = dict(resolution=20, sample_range=[0.0, 3.0])
+        betti = {k: vectorizers.persistence_curve(v, **kwargs) for k, v in barcodes.items()}
+        result = vectorizers.euler_characteristic_curve(barcodes, **kwargs)
+        np.testing.assert_allclose(result, betti['H0'] - betti['H1'] + betti['H2'])
+
+    def test_empty_barcodes(self, empty_barcode):
+        """Test zero output when every dimension is empty."""
+        result = vectorizers.euler_characteristic_curve(
+            {'H0': empty_barcode, 'H1': empty_barcode}, resolution=6, sample_range=[0, 1]
+        )
+        assert result.shape == (6,)
+        assert np.all(result == 0)
+
+    def test_invalid_input_raises(self, sample_barcode):
+        """Test validation of the barcode dictionary and resolution."""
+        with pytest.raises(ValueError, match="dictionary of barcodes"):
+            vectorizers.euler_characteristic_curve(sample_barcode)
+        with pytest.raises(ValueError, match="'H0', 'H1'"):
+            vectorizers.euler_characteristic_curve({'dim0': sample_barcode})
+        with pytest.raises(ValueError):
+            vectorizers.euler_characteristic_curve({'H0': sample_barcode}, resolution=0)
+
+    def test_unset_range_warns(self, sample_barcode):
+        """Test the per-image scaling warning when sample_range is not set."""
+        with pytest.warns(UserWarning, match="sample_range"):
+            vectorizers.euler_characteristic_curve({'H0': sample_barcode}, resolution=5)
+
+
 class TestTopologicalVector:
     """Tests for topological vector vectorization."""
 
@@ -536,6 +592,7 @@ class TestVectorizationMethodsDict:
             'carlsson_coordinates',
             'complex_polynomial',
             'entropy_summary',
+            'euler_characteristic_curve',
             'persistence_curve',
             'persistence_image',
             'persistence_landscape',
@@ -552,6 +609,7 @@ class TestVectorizationMethodsDict:
             'CarlssonCoordinates',
             'ComplexPolynomial',
             'EntropySummary',
+            'EulerCharacteristicCurve',
             'PersCurve',
             'PersImage',
             'PersLandscape',

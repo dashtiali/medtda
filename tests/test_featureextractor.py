@@ -269,6 +269,34 @@ class TestFeatureExtractorExecute:
         h0 = [k for k in features if k.startswith('persistence_curve_H0_')]
         assert len(h0) == 20
 
+    def test_euler_characteristic_curve_combines_dimensions(self):
+        """Test that the Euler curve gives one vector without dimension keys."""
+        extractor = FeatureExtractor(
+            normalize=False,
+            vectorization_method=['euler_characteristic_curve', 'PersStats']
+        )
+        extractor.set_vectorization_params(
+            'euler_characteristic_curve', resolution=10, sample_range=[0.0, 1.0]
+        )
+        features = extractor.execute(np.random.default_rng(0).random((20, 20)))
+
+        ecc_keys = [k for k in features if k.startswith('euler_characteristic_curve_')]
+        assert ecc_keys == [f'euler_characteristic_curve_f{i}' for i in range(10)]
+        assert any(k.startswith('PersStats_H1_') for k in features)
+
+    def test_euler_characteristic_curve_warns_on_max_dimension(self):
+        """Test the warning when max_dimension leaves out homology dimensions."""
+        extractor = FeatureExtractor(
+            normalize=False,
+            vectorization_method='euler_characteristic_curve',
+            max_dimension=0,
+        )
+        extractor.set_vectorization_params(
+            'euler_characteristic_curve', sample_range=[0.0, 1.0]
+        )
+        with pytest.warns(UserWarning, match="max_dimension"):
+            extractor.execute(np.random.default_rng(0).random((20, 20)))
+
     def test_execute_with_return_barcodes(self):
         """Test execute with return_barcodes=True."""
         extractor = FeatureExtractor(
