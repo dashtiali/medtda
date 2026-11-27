@@ -28,6 +28,10 @@ Available Methods
 - persistence_silhouette : Weighted silhouette representation
 - persistence_stats : Comprehensive statistical features
 - persistence_tropical_coordinates : Tropical polynomial features
+- persistence_bow : Persistence bag-of-words (k-means codebook)
+- persistence_vlad : Persistence VLAD (k-means codebook residuals)
+- stable_persistence_bow : Stable persistence bag-of-words (GMM codebook)
+- stable_persistence_vlad : Stable persistence VLAD (GMM codebook)
 - template_function : Tent-grid template function features
 - topological_vector : Sorted pairwise point signature (Carrière et al.)
 
@@ -41,9 +45,9 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 from gudhi import representations
-from scipy.special import ndtr
+from scipy.special import logsumexp, ndtr
 from sklearn.cluster import KMeans
-from sklearn.mixture import BayesianGaussianMixture
+from sklearn.mixture import BayesianGaussianMixture, GaussianMixture
 from .extra_gudhi import Entropy, Lifespan
 from .base import warn_once as _warn_once
 from .base import reset_warnings  # noqa: F401  (public alias: vectorizers.reset_warnings)
@@ -1238,6 +1242,400 @@ def adaptive_template(
     return out
 
 
+def _to_birth_persistence(clean: np.ndarray) -> np.ndarray:
+    """Convert (birth, death) points to (birth, persistence) coordinates."""
+    return np.column_stack((clean[:, 0], clean[:, 1] - clean[:, 0]))
+
+
+def _persistence_weight(persistence: np.ndarray, weight_range: Sequence[float]) -> np.ndarray:
+    """Piecewise-linear weight w_{a,b} of Zielinski et al. (2021), Eq. (2)."""
+    a, b = weight_range
+    if b <= a:
+        return (persistence >= b).astype(float)
+    return np.clip((persistence - a) / (b - a), 0.0, 1.0)
+
+
+def _validate_codebook_args(n_words: int, n_samples: int) -> None:
+    if isinstance(n_words, bool) or not isinstance(n_words, int) or n_words < 1:
+        raise ValueError(f"n_words must be a positive integer, got {n_words!r}.")
+    if isinstance(n_samples, bool) or not isinstance(n_samples, int) or n_samples < 1:
+        raise ValueError(f"n_samples must be a positive integer, got {n_samples!r}.")
+
+
+def fit_persistence_codebook(
+    barcodes_list: Sequence[np.ndarray],
+    kind: str = 'kmeans',
+    n_words: int = 10,
+    n_samples: int = 10000,
+    weighted_sampling: bool = True,
+    random_state: int = 1,
+) -> Optional[Dict[str, Any]]:
+    """
+    Fit a persistence codebook across a collection of barcodes.
+
+    Follows Zielinski et al. (2021), Sections 3.1-3.2: all diagrams are merged
+    into one consolidated diagram in (birth, persistence) coordinates, up to
+    ``n_samples`` points are sub-sampled (with probability proportional to the
+    weight ``w_{a,b}`` of their persistence when ``weighted_sampling`` is
+    True, where a and b are the 0.05 and 0.95 persistence quantiles), and the
+    codewords are obtained by k-means or a Gaussian mixture model.
+
+    Parameters
+    ----------
+    barcodes_list : sequence of numpy.ndarray
+        Training persistence diagrams (birth, death).
+    kind : {'kmeans', 'gmm'}, default='kmeans'
+        Clustering used for the codebook: k-means for ``persistence_bow`` and
+        ``persistence_vlad``, GMM for the stable variants.
+    n_words : int, default=10
+        Codebook size (number of codewords).
+    n_samples : int, default=10000
+        Maximum number of consolidated points used for clustering.
+    weighted_sampling : bool, default=True
+        Sub-sample points with probability proportional to their persistence
+        weight instead of uniformly.
+    random_state : int, default=1
+        Random seed for sub-sampling and clustering.
+
+    Returns
+    -------
+    dict or None
+        Codebook with keys ``'kind'``, ``'centers'`` (k x 2), ``'weights'``
+        (k,), ``'covariances'`` (k x 2 x 2, GMM only) and ``'weight_range'``
+        (a, b); k may be smaller than ``n_words`` for small training sets.
+        None if all barcodes are empty.
+    """
+    if kind not in ('kmeans', 'gmm'):
+        raise ValueError(f"kind must be 'kmeans' or 'gmm', got {kind!r}.")
+    _validate_codebook_args(n_words, n_samples)
+
+    cleaned = [_clean_barcode(bc) for bc in barcodes_list]
+    non_empty = [_to_birth_persistence(bc) for bc in cleaned if len(bc) > 0]
+    if not non_empty:
+        return None
+    points = np.vstack(non_empty)
+
+    weight_range = [float(v) for v in np.quantile(points[:, 1], [0.05, 0.95])]
+    rng = np.random.default_rng(random_state)
+    if weighted_sampling:
+        w = _persistence_weight(points[:, 1], weight_range)
+        candidates = np.flatnonzero(w > 0)
+        if len(candidates) > n_samples:
+            p = w[candidates] / np.sum(w[candidates])
+            candidates = rng.choice(candidates, size=n_samples, replace=False, p=p)
+    else:
+        candidates = np.arange(len(points))
+        if len(candidates) > n_samples:
+            candidates = rng.choice(candidates, size=n_samples, replace=False)
+    sample = points[candidates]
+
+    k = min(n_words, len(np.unique(sample, axis=0)))
+    codebook: Dict[str, Any] = {'kind': kind, 'weight_range': weight_range}
+    if kind == 'kmeans':
+        km = KMeans(n_clusters=k, random_state=random_state, n_init='auto').fit(sample)
+        codebook['centers'] = km.cluster_centers_
+        codebook['weights'] = np.bincount(km.labels_, minlength=k) / len(sample)
+    else:
+        gmm = GaussianMixture(
+            n_components=k, covariance_type='full', random_state=random_state
+        ).fit(sample)
+        codebook['centers'] = gmm.means_
+        codebook['weights'] = gmm.weights_
+        codebook['covariances'] = gmm.covariances_
+    return codebook
+
+
+def _resolve_codebook(
+    method_name: str,
+    clean: np.ndarray,
+    codebook: Optional[Dict[str, Any]],
+    kind: str,
+    n_words: int,
+    n_samples: int,
+    weighted_sampling: bool,
+    random_state: int,
+) -> Optional[Dict[str, Any]]:
+    """Return a codebook of the right kind, fitting on this barcode if none is given."""
+    if codebook is None:
+        _warn_once(
+            f"{method_name}: 'codebook' is not set; fitting it on a single barcode, "
+            "which may make features incomparable across images. Call "
+            "FeatureExtractor.fit() for dataset-level consistency.",
+            stacklevel=3,
+        )
+        if len(clean) == 0:
+            return None
+        return fit_persistence_codebook(
+            [clean], kind=kind, n_words=n_words, n_samples=n_samples,
+            weighted_sampling=weighted_sampling, random_state=random_state,
+        )
+    if codebook.get('kind') != kind:
+        raise ValueError(
+            f"{method_name} needs a '{kind}' codebook, got {codebook.get('kind')!r}."
+        )
+    return codebook
+
+
+def _nearest_codeword(points: np.ndarray, centers: np.ndarray) -> np.ndarray:
+    dist = np.sum((points[:, None, :] - centers[None, :, :]) ** 2, axis=2)
+    return np.argmin(dist, axis=1)
+
+
+def _gmm_log_densities(points: np.ndarray, codebook: Dict[str, Any]) -> np.ndarray:
+    """Return log N(x_t; mu_i, Sigma_i) as an (n_points, k) array."""
+    centers, covs = codebook['centers'], codebook['covariances']
+    out = np.empty((len(points), len(centers)))
+    for i, (mu, cov) in enumerate(zip(centers, covs)):
+        diff = points - mu
+        sol = np.linalg.solve(cov, diff.T).T
+        _, logdet = np.linalg.slogdet(cov)
+        out[:, i] = -0.5 * np.sum(diff * sol, axis=1) - np.log(2 * np.pi) - 0.5 * logdet
+    return out
+
+
+def persistence_bow(
+    barcode: np.ndarray,
+    n_words: int = 10,
+    weighted_assignment: bool = False,
+    normalize: bool = True,
+    n_samples: int = 10000,
+    weighted_sampling: bool = True,
+    codebook: Optional[Dict[str, Any]] = None,
+    random_state: int = 1,
+) -> np.ndarray:
+    """
+    Compute persistence bag-of-words (PBoW) vectorization.
+
+    Each diagram point, in (birth, persistence) coordinates, is assigned to
+    its nearest k-means codeword and the codeword counts form the vector
+    (Zielinski et al., 2021, Eq. 1). With ``weighted_assignment`` the counts
+    are replaced by sums of the persistence weights ``w_{a,b}`` (wPBoW,
+    Eq. 3). With ``normalize`` the vector is square-rooted (keeping the sign)
+    and divided by its L2 norm, as in the paper.
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    n_words : int, default=10
+        Codebook size (output vector length).
+    weighted_assignment : bool, default=False
+        Sum persistence weights instead of counting points (wPBoW).
+    normalize : bool, default=True
+        Apply signed square root and L2 normalization.
+    n_samples : int, default=10000
+        Maximum number of points used to fit the codebook.
+    weighted_sampling : bool, default=True
+        Persistence-weighted sub-sampling when fitting the codebook.
+    codebook : dict, optional
+        Pre-fitted k-means codebook from ``fit_persistence_codebook()`` or
+        ``FeatureExtractor.fit()``. If None, fits on the input barcode with a
+        warning.
+    random_state : int, default=1
+        Random seed when fitting on a single barcode.
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length ``n_words``.
+    """
+    _validate_codebook_args(n_words, n_samples)
+    clean = _clean_barcode(barcode)
+    model = _resolve_codebook(
+        'persistence_bow', clean, codebook, 'kmeans',
+        n_words, n_samples, weighted_sampling, random_state,
+    )
+    out = np.zeros(n_words, dtype=float)
+    if len(clean) == 0 or model is None:
+        return out
+
+    points = _to_birth_persistence(clean)
+    centers = model['centers'][:n_words]
+    nearest = _nearest_codeword(points, centers)
+    weights = (
+        _persistence_weight(points[:, 1], model['weight_range'])
+        if weighted_assignment else np.ones(len(points))
+    )
+    out[:len(centers)] = np.bincount(nearest, weights=weights, minlength=len(centers))
+    if normalize:
+        out = np.sign(out) * np.sqrt(np.abs(out))
+        norm = np.linalg.norm(out)
+        if norm > 0:
+            out = out / norm
+    return out
+
+
+def stable_persistence_bow(
+    barcode: np.ndarray,
+    n_words: int = 10,
+    n_samples: int = 10000,
+    weighted_sampling: bool = True,
+    codebook: Optional[Dict[str, Any]] = None,
+    random_state: int = 1,
+) -> np.ndarray:
+    """
+    Compute stable persistence bag-of-words (sPBoW) vectorization.
+
+    Each diagram point, in (birth, persistence) coordinates, is softly
+    assigned to every Gaussian of a fitted GMM: ``v_i = w_i * sum_t
+    N(x_t; mu_i, Sigma_i)`` (Zielinski et al., 2021, Eq. 4). Unlike PBoW,
+    this is stable with respect to the 1-Wasserstein distance.
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    n_words : int, default=10
+        Number of Gaussians (output vector length).
+    n_samples : int, default=10000
+        Maximum number of points used to fit the codebook.
+    weighted_sampling : bool, default=True
+        Persistence-weighted sub-sampling when fitting the codebook.
+    codebook : dict, optional
+        Pre-fitted GMM codebook from ``fit_persistence_codebook(kind='gmm')``
+        or ``FeatureExtractor.fit()``. If None, fits on the input barcode with
+        a warning.
+    random_state : int, default=1
+        Random seed when fitting on a single barcode.
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length ``n_words``.
+    """
+    _validate_codebook_args(n_words, n_samples)
+    clean = _clean_barcode(barcode)
+    model = _resolve_codebook(
+        'stable_persistence_bow', clean, codebook, 'gmm',
+        n_words, n_samples, weighted_sampling, random_state,
+    )
+    out = np.zeros(n_words, dtype=float)
+    if len(clean) == 0 or model is None:
+        return out
+
+    k = min(n_words, len(model['centers']))
+    dens = np.exp(_gmm_log_densities(_to_birth_persistence(clean), model))[:, :k]
+    out[:k] = model['weights'][:k] * np.sum(dens, axis=0)
+    return out
+
+
+def persistence_vlad(
+    barcode: np.ndarray,
+    n_words: int = 10,
+    n_samples: int = 10000,
+    weighted_sampling: bool = True,
+    codebook: Optional[Dict[str, Any]] = None,
+    random_state: int = 1,
+) -> np.ndarray:
+    """
+    Compute persistence VLAD (PVLAD) vectorization.
+
+    Each diagram point, in (birth, persistence) coordinates, is assigned to
+    its nearest k-means codeword, and the residuals ``x_t - mu_i`` are summed
+    per codeword (Zielinski et al., 2021, Eq. 5).
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    n_words : int, default=10
+        Codebook size; the output has ``2 * n_words`` values.
+    n_samples : int, default=10000
+        Maximum number of points used to fit the codebook.
+    weighted_sampling : bool, default=True
+        Persistence-weighted sub-sampling when fitting the codebook.
+    codebook : dict, optional
+        Pre-fitted k-means codebook from ``fit_persistence_codebook()`` or
+        ``FeatureExtractor.fit()``. If None, fits on the input barcode with a
+        warning.
+    random_state : int, default=1
+        Random seed when fitting on a single barcode.
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length ``2 * n_words`` with (birth, persistence)
+        residual sums per codeword.
+    """
+    _validate_codebook_args(n_words, n_samples)
+    clean = _clean_barcode(barcode)
+    model = _resolve_codebook(
+        'persistence_vlad', clean, codebook, 'kmeans',
+        n_words, n_samples, weighted_sampling, random_state,
+    )
+    out = np.zeros((n_words, 2), dtype=float)
+    if len(clean) == 0 or model is None:
+        return out.ravel()
+
+    points = _to_birth_persistence(clean)
+    centers = model['centers'][:n_words]
+    nearest = _nearest_codeword(points, centers)
+    for i in range(len(centers)):
+        assigned = points[nearest == i]
+        if len(assigned):
+            out[i] = np.sum(assigned - centers[i], axis=0)
+    return out.ravel()
+
+
+def stable_persistence_vlad(
+    barcode: np.ndarray,
+    n_words: int = 10,
+    n_samples: int = 10000,
+    weighted_sampling: bool = True,
+    codebook: Optional[Dict[str, Any]] = None,
+    random_state: int = 1,
+) -> np.ndarray:
+    """
+    Compute stable persistence VLAD (sPVLAD) vectorization.
+
+    Residuals ``x_t - mu_i`` of all diagram points, in (birth, persistence)
+    coordinates, are summed per Gaussian of a fitted GMM, weighted by the
+    soft assignment ``gamma_i(x_t) = w_i p_i(x_t) / sum_j w_j p_j(x_t)``
+    (Zielinski et al., 2021, Eq. 6).
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    n_words : int, default=10
+        Number of Gaussians; the output has ``2 * n_words`` values.
+    n_samples : int, default=10000
+        Maximum number of points used to fit the codebook.
+    weighted_sampling : bool, default=True
+        Persistence-weighted sub-sampling when fitting the codebook.
+    codebook : dict, optional
+        Pre-fitted GMM codebook from ``fit_persistence_codebook(kind='gmm')``
+        or ``FeatureExtractor.fit()``. If None, fits on the input barcode with
+        a warning.
+    random_state : int, default=1
+        Random seed when fitting on a single barcode.
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length ``2 * n_words`` with (birth, persistence)
+        weighted residual sums per Gaussian.
+    """
+    _validate_codebook_args(n_words, n_samples)
+    clean = _clean_barcode(barcode)
+    model = _resolve_codebook(
+        'stable_persistence_vlad', clean, codebook, 'gmm',
+        n_words, n_samples, weighted_sampling, random_state,
+    )
+    out = np.zeros((n_words, 2), dtype=float)
+    if len(clean) == 0 or model is None:
+        return out.ravel()
+
+    points = _to_birth_persistence(clean)
+    k = min(n_words, len(model['centers']))
+    log_wp = _gmm_log_densities(points, model) + np.log(model['weights'])
+    gamma = np.exp(log_wp - logsumexp(log_wp, axis=1, keepdims=True))[:, :k]
+    centers = model['centers'][:k]
+    for i in range(k):
+        out[i] = gamma[:, i] @ (points - centers[i])
+    return out.ravel()
+
+
 # Mapping of vectorization method names to functions
 VECTORIZATION_METHODS = {
     # Preferred snake_case names
@@ -1253,8 +1651,12 @@ VECTORIZATION_METHODS = {
     'persistence_landscape': persistence_landscape,
     'persistence_lifespan': persistence_lifespan,
     'persistence_silhouette': persistence_silhouette,
+    'persistence_bow': persistence_bow,
     'persistence_stats': persistence_stats,
     'persistence_tropical_coordinates': persistence_tropical_coordinates,
+    'persistence_vlad': persistence_vlad,
+    'stable_persistence_bow': stable_persistence_bow,
+    'stable_persistence_vlad': stable_persistence_vlad,
     'template_function': template_function,
     'topological_vector': topological_vector,
     # Backward compatibility aliases (PascalCase/original names)
@@ -1270,8 +1672,12 @@ VECTORIZATION_METHODS = {
     'PersLandscape': persistence_landscape,
     'PersLifespan': persistence_lifespan,
     'PersSilhouette': persistence_silhouette,
+    'PersBoW': persistence_bow,
     'PersStats': persistence_stats,
     'PersTropicalCoordinates': persistence_tropical_coordinates,
+    'PersVLAD': persistence_vlad,
+    'StablePersBoW': stable_persistence_bow,
+    'StablePersVLAD': stable_persistence_vlad,
     'TemplateFunction': template_function,
     'TopologicalVector': topological_vector,
 }

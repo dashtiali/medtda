@@ -297,6 +297,33 @@ class TestFeatureExtractorExecute:
         with pytest.warns(UserWarning, match="max_dimension"):
             extractor.execute(np.random.default_rng(0).random((20, 20)))
 
+    def test_codebook_methods_fit_save_and_reload(self, tmp_path):
+        """Test dataset-level codebooks: fit per dimension, no warnings, IO roundtrip."""
+        import warnings
+        methods = ['persistence_bow', 'stable_persistence_bow',
+                   'persistence_vlad', 'stable_persistence_vlad']
+        extractor = FeatureExtractor(normalize=False, vectorization_method=methods)
+        for m in methods:
+            extractor.set_vectorization_params(m, n_words=3)
+        rng = np.random.default_rng(0)
+        images = [rng.random((20, 20)) for _ in range(3)]
+        extractor.fit(images)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            features = extractor.execute(images[0])
+        assert not [w for w in caught if 'codebook' in str(w.message)]
+        assert len([k for k in features if k.startswith('persistence_bow_H0_')]) == 3
+        assert len([k for k in features if k.startswith('persistence_vlad_H1_')]) == 6
+
+        path = tmp_path / "codebooks.pkl"
+        extractor.save_fitted_models(path)
+        loaded = FeatureExtractor(normalize=False, vectorization_method=methods)
+        for m in methods:
+            loaded.set_vectorization_params(m, n_words=3)
+        loaded.load_fitted_models(path)
+        assert loaded.execute(images[1]) == extractor.execute(images[1])
+
     def test_execute_with_return_barcodes(self):
         """Test execute with return_barcodes=True."""
         extractor = FeatureExtractor(

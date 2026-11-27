@@ -235,8 +235,9 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
              'persistence_image, '
              'persistence_landscape, '
              'entropy_summary, persistence_silhouette, persistence_lifespan, '
-             'persistence_tropical_coordinates, template_function, '
-             'topological_vector '
+             'persistence_tropical_coordinates, persistence_bow, '
+             'persistence_vlad, stable_persistence_bow, stable_persistence_vlad, '
+             'template_function, topological_vector '
              '(default: persistence_stats)'
     )
     
@@ -274,7 +275,8 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         default=None,
         metavar='PATH',
         help='Path to pickled fitted vectorizers (atol, template_function, '
-             'adaptive_template) generated during training batch. '
+             'adaptive_template, persistence codebook methods) generated during '
+             'training batch. '
              'Only load files you created yourself (pickle files can execute code).'
     )
 
@@ -294,7 +296,8 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         type=int,
         default=1,
         metavar='SEED',
-        help='Random seed for stochastic vectorizers (atol, adaptive_template) '
+        help='Random seed for stochastic vectorizers (atol, adaptive_template, '
+             'persistence codebook methods) '
              '(default: 1)'
     )
 
@@ -506,6 +509,7 @@ _RESERVED_METHOD_PARAMS = {
     'fitted_ellipses': "set by fitting; use the 'fitted_model' key for a saved fit",
     'centers': "set by fitting; use the 'fitted_model' key for a saved fit",
     'delta': "set by fitting; use the 'fitted_model' key for a saved fit",
+    'codebook': "set by fitting; use the 'fitted_model' key for a saved fit",
 }
 
 

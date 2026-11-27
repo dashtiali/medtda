@@ -30,11 +30,19 @@ _IM_RANGE_METHODS = {
     'persistence_image', 'PersImage',
 }
 
+# Persistence codebook methods (Zielinski et al.) and their clustering kind
+_CODEBOOK_METHODS = {
+    'persistence_bow': 'kmeans', 'PersBoW': 'kmeans',
+    'persistence_vlad': 'kmeans', 'PersVLAD': 'kmeans',
+    'stable_persistence_bow': 'gmm', 'StablePersBoW': 'gmm',
+    'stable_persistence_vlad': 'gmm', 'StablePersVLAD': 'gmm',
+}
+
 _LEARNED_METHODS = {
     'atol', 'Atol',
     'template_function', 'TemplateFunction',
     'adaptive_template', 'AdaptiveTemplate',
-}
+} | set(_CODEBOOK_METHODS)
 
 # Methods that combine all homology dimensions into one vector
 _MULTI_DIMENSION_METHODS = {
@@ -45,7 +53,7 @@ _MULTI_DIMENSION_METHODS = {
 _STOCHASTIC_METHODS = {
     'atol', 'Atol',
     'adaptive_template', 'AdaptiveTemplate',
-}
+} | set(_CODEBOOK_METHODS)
 
 
 class FeatureExtractor:
@@ -100,13 +108,14 @@ class FeatureExtractor:
         Single method name or list of method names to apply.
         Options: 'AdaptiveTemplate', 'Atol', 'BettiCurve',
         'CarlssonCoordinates', 'ComplexPolynomial', 'EntropySummary',
-        'EulerCharacteristicCurve', 'PersCurve', 'PersStats',
+        'EulerCharacteristicCurve', 'PersBoW', 'PersCurve', 'PersStats',
+        'PersVLAD',
         'PersTropicalCoordinates', 'PersLandscape',
         'PersImage', 'PersLifespan', 'PersSilhouette', 'TemplateFunction',
-        'TopologicalVector'
+        'TopologicalVector', 'StablePersBoW', 'StablePersVLAD'
     random_state : int, default=1
         Random seed used by stochastic vectorization methods ('Atol',
-        'AdaptiveTemplate') when fitting. A 'random_state' set through
+        'AdaptiveTemplate' and the persistence codebook methods) when fitting. A 'random_state' set through
         set_vectorization_params() for a method takes precedence.
 
     Examples
@@ -450,6 +459,15 @@ class FeatureExtractor:
                             n_components=params.get('n_components', 25),
                             random_state=params.get('random_state', self.random_state),
                         )
+                    elif method_name in _CODEBOOK_METHODS:
+                        dim_models[dim_key] = vectorizers.fit_persistence_codebook(
+                            dim_bcs,
+                            kind=_CODEBOOK_METHODS[method_name],
+                            n_words=params.get('n_words', 10),
+                            n_samples=params.get('n_samples', 10000),
+                            weighted_sampling=params.get('weighted_sampling', True),
+                            random_state=params.get('random_state', self.random_state),
+                        )
                 self._fitted_models[method_name] = dim_models
 
         return self
@@ -600,6 +618,8 @@ class FeatureExtractor:
                             call_params['delta'] = fitted_val[1]
                     elif method_name in ('adaptive_template', 'AdaptiveTemplate'):
                         call_params['fitted_ellipses'] = fitted_val
+                    elif method_name in _CODEBOOK_METHODS:
+                        call_params['codebook'] = fitted_val
 
                 feature_vector = method_func(barcode, **call_params)
 

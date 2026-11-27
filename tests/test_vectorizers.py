@@ -405,6 +405,149 @@ class TestEulerCharacteristicCurve:
             vectorizers.euler_characteristic_curve({'H0': sample_barcode}, resolution=5)
 
 
+class TestPersistenceCodebooks:
+    """Tests for PBoW, sPBoW, PVLAD and sPVLAD (Zielinski et al., 2021)."""
+
+    @staticmethod
+    def _diagrams(n_diagrams=5, n_points=80, seed=0):
+        rng = np.random.default_rng(seed)
+        out = []
+        for _ in range(n_diagrams):
+            births = rng.uniform(0, 1, n_points)
+            out.append(np.column_stack((births, births + rng.exponential(0.2, n_points))))
+        return out
+
+    @staticmethod
+    def _birth_persistence(barcode):
+        return np.column_stack((barcode[:, 0], barcode[:, 1] - barcode[:, 0]))
+
+    def test_pbow_and_pvlad_match_equations(self):
+        """Test Eq. 1 (with sqrt/L2 normalization), Eq. 3 and Eq. 5."""
+        train = self._diagrams()
+        codebook = vectorizers.fit_persistence_codebook(train, kind='kmeans', n_words=4)
+        points = self._birth_persistence(train[0])
+        centers = codebook['centers']
+        nearest = np.argmin(((points[:, None] - centers[None]) ** 2).sum(axis=2), axis=1)
+
+        counts = np.bincount(nearest, minlength=4).astype(float)
+        np.testing.assert_allclose(
+            vectorizers.persistence_bow(train[0], n_words=4, codebook=codebook, normalize=False),
+            counts,
+        )
+        expected = np.sqrt(counts) / np.linalg.norm(np.sqrt(counts))
+        np.testing.assert_allclose(
+            vectorizers.persistence_bow(train[0], n_words=4, codebook=codebook), expected
+        )
+
+        a, b = codebook['weight_range']
+        w = np.clip((points[:, 1] - a) / (b - a), 0, 1)
+        np.testing.assert_allclose(
+            vectorizers.persistence_bow(
+                train[0], n_words=4, codebook=codebook,
+                weighted_assignment=True, normalize=False,
+            ),
+            np.bincount(nearest, weights=w, minlength=4),
+        )
+
+        residuals = np.array([
+            (points[nearest == i] - centers[i]).sum(axis=0) for i in range(4)
+        ]).ravel()
+        np.testing.assert_allclose(
+            vectorizers.persistence_vlad(train[0], n_words=4, codebook=codebook), residuals
+        )
+
+    def test_stable_variants_match_equations(self):
+        """Test Eq. 4 (sPBoW) and Eq. 6 (sPVLAD) against scipy densities."""
+        from scipy.stats import multivariate_normal
+
+        train = self._diagrams()
+        codebook = vectorizers.fit_persistence_codebook(train, kind='gmm', n_words=4)
+        points = self._birth_persistence(train[0])
+        dens = np.column_stack([
+            multivariate_normal(codebook['centers'][i], codebook['covariances'][i]).pdf(points)
+            for i in range(4)
+        ])
+        np.testing.assert_allclose(
+            vectorizers.stable_persistence_bow(train[0], n_words=4, codebook=codebook),
+            codebook['weights'] * dens.sum(axis=0),
+        )
+
+        gamma = codebook['weights'] * dens
+        gamma /= gamma.sum(axis=1, keepdims=True)
+        expected = np.array([
+            gamma[:, i] @ (points - codebook['centers'][i]) for i in range(4)
+        ]).ravel()
+        np.testing.assert_allclose(
+            vectorizers.stable_persistence_vlad(train[0], n_words=4, codebook=codebook),
+            expected,
+        )
+
+    def test_weighted_sampling_skips_low_persistence(self):
+        """Test that weighted sub-sampling only uses points above the 5% quantile."""
+        train = self._diagrams()
+        points = np.vstack([self._birth_persistence(bc) for bc in train])
+        low = np.quantile(points[:, 1], 0.05)
+        codebook = vectorizers.fit_persistence_codebook(
+            train, kind='kmeans', n_words=len(points), n_samples=len(points)
+        )
+        # With one codeword per sampled point, the codewords are the sample
+        assert np.all(codebook['centers'][:, 1] > low)
+        assert len(codebook['centers']) < len(points)
+
+    def test_fit_is_reproducible(self):
+        """Test that the same random_state gives the same codebook."""
+        train = self._diagrams()
+        c1 = vectorizers.fit_persistence_codebook(train, kind='gmm', n_words=3, n_samples=100)
+        c2 = vectorizers.fit_persistence_codebook(train, kind='gmm', n_words=3, n_samples=100)
+        np.testing.assert_allclose(c1['centers'], c2['centers'])
+
+    @pytest.mark.parametrize("method, size", [
+        ('persistence_bow', 6), ('stable_persistence_bow', 6),
+        ('persistence_vlad', 12), ('stable_persistence_vlad', 12),
+    ])
+    def test_small_codebook_is_zero_padded(self, method, size):
+        """Test fixed output length when training has fewer points than words."""
+        func = vectorizers.VECTORIZATION_METHODS[method]
+        kind = 'gmm' if method.startswith('stable') else 'kmeans'
+        tiny = [np.array([[0.0, 1.0], [0.2, 0.5], [0.3, 0.9]])]
+        codebook = vectorizers.fit_persistence_codebook(
+            tiny, kind=kind, n_words=6, weighted_sampling=False
+        )
+        assert len(codebook['centers']) == 3
+        result = func(tiny[0], n_words=6, codebook=codebook)
+        assert result.shape == (size,)
+        assert np.all(np.isfinite(result))
+
+    @pytest.mark.parametrize("method", [
+        'persistence_bow', 'stable_persistence_bow',
+        'persistence_vlad', 'stable_persistence_vlad',
+    ])
+    def test_unfitted_warns_and_empty_returns_zeros(self, method, sample_barcode, empty_barcode):
+        """Test the single-barcode fallback warning and empty input."""
+        func = vectorizers.VECTORIZATION_METHODS[method]
+        with pytest.warns(UserWarning, match="'codebook' is not set"):
+            result = func(sample_barcode, n_words=2)
+        assert np.all(np.isfinite(result))
+        assert np.all(func(empty_barcode, n_words=2) == 0)
+
+    def test_wrong_codebook_kind_raises(self, sample_barcode):
+        """Test that k-means and GMM codebooks are not mixed up."""
+        train = self._diagrams()
+        kmeans = vectorizers.fit_persistence_codebook(train, kind='kmeans', n_words=3)
+        with pytest.raises(ValueError, match="needs a 'gmm' codebook"):
+            vectorizers.stable_persistence_bow(sample_barcode, n_words=3, codebook=kmeans)
+
+    def test_invalid_params_raise(self, sample_barcode):
+        """Test validation of fitting arguments."""
+        with pytest.raises(ValueError):
+            vectorizers.fit_persistence_codebook([sample_barcode], kind='dbscan')
+        with pytest.raises(ValueError):
+            vectorizers.persistence_bow(sample_barcode, n_words=0)
+        with pytest.raises(ValueError):
+            vectorizers.persistence_vlad(sample_barcode, n_samples=0)
+        assert vectorizers.fit_persistence_codebook([np.empty((0, 2))]) is None
+
+
 class TestTopologicalVector:
     """Tests for topological vector vectorization."""
 
@@ -598,8 +741,12 @@ class TestVectorizationMethodsDict:
             'persistence_landscape',
             'persistence_lifespan',
             'persistence_silhouette',
+            'persistence_bow',
             'persistence_stats',
             'persistence_tropical_coordinates',
+            'persistence_vlad',
+            'stable_persistence_bow',
+            'stable_persistence_vlad',
             'template_function',
             'topological_vector',
             # PascalCase aliases for backward compatibility
@@ -615,8 +762,12 @@ class TestVectorizationMethodsDict:
             'PersLandscape',
             'PersLifespan',
             'PersSilhouette',
+            'PersBoW',
             'PersStats',
             'PersTropicalCoordinates',
+            'PersVLAD',
+            'StablePersBoW',
+            'StablePersVLAD',
             'TemplateFunction',
             'TopologicalVector',
         }
