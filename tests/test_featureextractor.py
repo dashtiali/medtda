@@ -489,3 +489,32 @@ class TestFeatureExtractorRandomState:
         extractor.fit_barcodes(train)
         model = extractor._fitted_models['Atol']['H0']
         assert model.quantiser.random_state == 11
+
+
+class TestFeatureExtractorFittedModelsIO:
+    """Tests for saving and loading fitted vectorization models."""
+
+    def _barcodes(self, seed):
+        rng = np.random.default_rng(seed)
+        births = rng.uniform(0.0, 0.5, size=20)
+        return {'H0': np.column_stack((births, births + rng.uniform(0.05, 0.5, size=20)))}
+
+    def test_save_load_roundtrip(self, tmp_path):
+        """Loaded models give the same features as the fitted ones."""
+        train = [self._barcodes(s) for s in range(4)]
+        fitted = FeatureExtractor(vectorization_method='Atol').fit_barcodes(train)
+        path = tmp_path / "models.pkl"
+        fitted.save_fitted_models(path)
+
+        loaded = FeatureExtractor(vectorization_method='Atol').load_fitted_models(path)
+        test = self._barcodes(10)
+        assert loaded.vectorize_barcodes(test) == fitted.vectorize_barcodes(test)
+
+    def test_load_rejects_unrelated_pickle(self, tmp_path):
+        """Loading a pickle that is not a fitted-models dict raises ValueError."""
+        import pickle
+        path = tmp_path / "other.pkl"
+        with open(path, 'wb') as f:
+            pickle.dump([1, 2, 3], f)
+        with pytest.raises(ValueError, match="does not contain fitted"):
+            FeatureExtractor(vectorization_method='Atol').load_fitted_models(path)

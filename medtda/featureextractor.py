@@ -445,14 +445,51 @@ class FeatureExtractor:
         return self
 
     def save_fitted_models(self, path: Union[str, Path]) -> None:
-        """Save fitted per-dimension vectorization models to disk."""
+        """
+        Save fitted per-dimension vectorization models to disk.
+
+        Parameters
+        ----------
+        path : str or Path
+            Output file path (pickle format).
+
+        Notes
+        -----
+        Models are saved with pickle, so the file can only be loaded with
+        compatible versions of MedTDA, GUDHI, and scikit-learn.
+        """
         with open(path, 'wb') as f:
             pickle.dump(self._fitted_models, f)
 
     def load_fitted_models(self, path: Union[str, Path]) -> "FeatureExtractor":
-        """Load fitted per-dimension vectorization models from disk."""
+        """
+        Load fitted per-dimension vectorization models from disk.
+
+        Parameters
+        ----------
+        path : str or Path
+            File created by save_fitted_models().
+
+        Returns
+        -------
+        self : FeatureExtractor
+            Extractor with the loaded models.
+
+        Warnings
+        --------
+        Loading a pickle file can execute arbitrary code. Only load files
+        you created yourself or obtained from a trusted source.
+        """
         with open(path, 'rb') as f:
-            self._fitted_models = pickle.load(f)
+            fitted_models = pickle.load(f)
+        if not isinstance(fitted_models, dict) or not all(
+            isinstance(v, dict) for v in fitted_models.values()
+        ):
+            raise ValueError(
+                f"File {path} does not contain fitted vectorization models "
+                "created by save_fitted_models()."
+            )
+        self._fitted_models = fitted_models
         return self
 
     def fit(
