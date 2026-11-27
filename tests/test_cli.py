@@ -642,6 +642,149 @@ class TestIntegration:
         assert len(test_df) == 1
         assert test_df.loc[0, 'status'] == 'success'
 
+    def _make_split_csv(self, temp_dir):
+        """Create a batch CSV with a 'split' column; test image has a wider range."""
+        from PIL import Image
+
+        rows = []
+        for idx in range(3):
+            img_path = temp_dir / f"s_train_{idx}.png"
+            arr = np.full((24, 24), 100, dtype=np.uint8)
+            arr[4:20, 4:20] = 100 + 10 * idx
+            arr[8:16, 8:16] = 120
+            Image.fromarray(arr).save(img_path)
+            rows.append({'id': f'tr_{idx}', 'image_path': str(img_path), 'split': 'train'})
+
+        test_img = temp_dir / "s_test_0.png"
+        arr_test = np.full((24, 24), 0, dtype=np.uint8)
+        arr_test[4:20, 4:20] = 255
+        arr_test[8:16, 8:16] = 30
+        Image.fromarray(arr_test).save(test_img)
+        rows.append({'id': 'te_0', 'image_path': str(test_img), 'split': 'test'})
+
+        csv_path = temp_dir / "split_cases.csv"
+        pd.DataFrame(rows).to_csv(csv_path, index=False)
+        return csv_path
+
+    def test_batch_fit_split_uses_training_rows_only(self, temp_dir):
+        """Test --fit-split fits ranges on training rows and vectorizes all rows."""
+        csv_path = self._make_split_csv(temp_dir)
+        out_split = temp_dir / "out_split"
+        out_all = temp_dir / "out_all"
+
+        with patch('sys.argv', [
+            'medtda', str(csv_path),
+            '--output-dir', str(out_split),
+            '--methods', 'betti_curve',
+            '--fit-split', 'train',
+            '--quiet',
+        ]):
+            assert main() == 0
+
+        with patch('sys.argv', [
+            'medtda', str(csv_path),
+            '--output-dir', str(out_all),
+            '--methods', 'betti_curve',
+            '--quiet',
+        ]):
+            assert main() == 0
+
+        cfg_split = load_config(str(out_split / "batch_config.yaml"))
+        cfg_all = load_config(str(out_all / "batch_config.yaml"))
+        assert cfg_split['vectorization']['fit_split'] == 'train'
+        # The test image (wider intensity range) must not affect the fitted range
+        sr_split = cfg_split['vectorization']['sample_range']
+        sr_all = cfg_all['vectorization']['sample_range']
+        assert sr_split[0] >= 100
+        assert sr_all[0] < sr_split[0]
+
+        df = pd.read_csv(out_split / "batch_features.csv")
+        assert len(df) == 4
+        assert (df['status'] == 'success').all()
+
+    def test_batch_fit_split_reused_config_without_split_column(self, temp_dir):
+        """Test a config saved with fit_split works on a test CSV without 'split'."""
+        from PIL import Image
+
+        csv_path = self._make_split_csv(temp_dir)
+        train_dir = temp_dir / "split_train"
+        test_dir = temp_dir / "split_test"
+        with patch('sys.argv', [
+            'medtda', str(csv_path),
+            '--output-dir', str(train_dir),
+            '--methods', 'betti_curve',
+            '--fit-split', 'train',
+            '--quiet',
+        ]):
+            assert main() == 0
+
+        test_img = temp_dir / "plain_test.png"
+        Image.fromarray(np.full((24, 24), 50, dtype=np.uint8)).save(test_img)
+        test_csv = temp_dir / "plain_test.csv"
+        pd.DataFrame([{'id': 'te_1', 'image_path': str(test_img)}]).to_csv(test_csv, index=False)
+
+        with patch('sys.argv', [
+            'medtda', str(test_csv),
+            '--config', str(train_dir / "batch_config.yaml"),
+            '--output-dir', str(test_dir),
+            '--quiet',
+        ]):
+            assert main() == 0
+
+    def test_batch_fit_split_errors(self, temp_dir, capsys):
+        """Test --fit-split fails clearly without a split column or matching rows."""
+        csv_path = self._make_split_csv(temp_dir)
+
+        with patch('sys.argv', [
+            'medtda', str(csv_path),
+            '--output-dir', str(temp_dir / "err1"),
+            '--methods', 'betti_curve',
+            '--fit-split', 'validation',
+            '--quiet',
+        ]):
+            assert main() == 1
+        assert "split == 'validation'" in capsys.readouterr().err
+
+        no_split_csv = temp_dir / "no_split.csv"
+        pd.read_csv(csv_path).drop(columns=['split']).to_csv(no_split_csv, index=False)
+        with patch('sys.argv', [
+            'medtda', str(no_split_csv),
+            '--output-dir', str(temp_dir / "err2"),
+            '--methods', 'betti_curve',
+            '--fit-split', 'train',
+            '--quiet',
+        ]):
+            assert main() == 1
+        assert "requires a 'split' column" in capsys.readouterr().err
+
+    def test_batch_fit_all_rows_prints_leakage_warning(self, temp_dir, capsys):
+        """Test fitting on all rows warns about possible test leakage."""
+        csv_path = self._make_split_csv(temp_dir)
+        with patch('sys.argv', [
+            'medtda', str(csv_path),
+            '--output-dir', str(temp_dir / "out_warn"),
+            '--methods', 'betti_curve',
+        ]):
+            assert main() == 0
+        assert "--fit-split" in capsys.readouterr().err
+
+    def test_random_state_parsing_and_config(self, sample_image_file, temp_dir):
+        """Test --random-state parsing, config merge, and saving."""
+        parser = create_parser()
+        args = parser.parse_args([str(sample_image_file), '--output-dir', str(temp_dir)])
+        assert args.random_state == 1
+
+        merged = merge_config_with_args({'vectorization': {'random_state': 7}}, args)
+        assert merged.random_state == 7
+
+        args_cli = parser.parse_args([
+            str(sample_image_file), '--output-dir', str(temp_dir), '--random-state', '3'
+        ])
+        assert args_cli.random_state == 3
+
+        save_config(args_cli, temp_dir / "rs_config.yaml")
+        assert load_config(str(temp_dir / "rs_config.yaml"))['vectorization']['random_state'] == 3
+
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])

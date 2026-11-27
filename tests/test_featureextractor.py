@@ -453,3 +453,39 @@ class TestFeatureExtractorFit:
         feats = extractor.execute(img1)
         assert len(feats) > 0
         assert all(np.isfinite(v) for v in feats.values())
+
+class TestFeatureExtractorRandomState:
+    """Tests for the random_state parameter used by stochastic vectorizers."""
+
+    def _barcodes(self, seed):
+        rng = np.random.default_rng(seed)
+        births = rng.uniform(0.0, 0.5, size=30)
+        return {'H0': np.column_stack((births, births + rng.uniform(0.05, 0.5, size=30)))}
+
+    def test_default_and_setter(self):
+        """random_state defaults to 1, can be set, and appears in settings."""
+        extractor = FeatureExtractor()
+        assert extractor.random_state == 1
+        extractor.set_random_state(5)
+        assert extractor.random_state == 5
+        assert extractor.get_settings()['random_state'] == 5
+
+    def test_fit_uses_random_state(self):
+        """Same random_state gives identical fitted features."""
+        train = [self._barcodes(s) for s in range(4)]
+        test = self._barcodes(10)
+
+        f1 = FeatureExtractor(vectorization_method=['Atol', 'AdaptiveTemplate'], random_state=3)
+        f2 = FeatureExtractor(vectorization_method=['Atol', 'AdaptiveTemplate'], random_state=3)
+        f1.fit_barcodes(train)
+        f2.fit_barcodes(train)
+        assert f1.vectorize_barcodes(test) == f2.vectorize_barcodes(test)
+
+    def test_method_param_overrides_random_state(self):
+        """A method-level random_state takes precedence over the extractor's."""
+        train = [self._barcodes(s) for s in range(4)]
+        extractor = FeatureExtractor(vectorization_method='Atol', random_state=3)
+        extractor.set_vectorization_params('Atol', random_state=11)
+        extractor.fit_barcodes(train)
+        model = extractor._fitted_models['Atol']['H0']
+        assert model.quantiser.random_state == 11

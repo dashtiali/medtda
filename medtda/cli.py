@@ -60,7 +60,14 @@ Examples:
   
   # Batch processing with all available CPU cores
   medtda cases.csv --output-dir ./results -j -1 --methods persistence_stats
-  
+
+  # Fit ranges/learned vectorizers on training rows only (CSV has a 'split' column)
+  medtda cases.csv --output-dir ./results --methods betti_curve atol --fit-split train
+
+  # Or fit on a training CSV, then apply the saved fit to a test CSV
+  medtda train.csv --output-dir ./train --methods betti_curve atol
+  medtda test.csv --output-dir ./test --config ./train/batch_config.yaml
+
   # Advanced preprocessing
   medtda image.nii.gz --output-dir ./results \\
       --normalize --normalize-method minmax \\
@@ -69,7 +76,7 @@ Examples:
       --save-barcodes --verbose
 
 For batch mode, CSV file should have columns: id, image_path, mask_path
-(mask_path is optional and can be empty)
+(mask_path is optional and can be empty; split is optional, used by --fit-split)
         """
     )
     
@@ -253,9 +260,30 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         default=None,
         metavar='PATH',
         help='Path to pickled fitted vectorizers (atol, template_function, '
-             'adaptive_template) generated during training batch'
+             'adaptive_template) generated during training batch. '
+             'Only load files you created yourself (pickle files can execute code).'
     )
-    
+
+    vec_group.add_argument(
+        '--fit-split',
+        type=str,
+        default=None,
+        metavar='NAME',
+        help='Batch mode only. Fit dataset-level ranges and learned vectorizers '
+             'only on CSV rows whose "split" column equals NAME (e.g., train). '
+             'All rows are then vectorized with the fitted values. '
+             'If not set, fitting uses all rows in the CSV.'
+    )
+
+    vec_group.add_argument(
+        '--random-state',
+        type=int,
+        default=1,
+        metavar='SEED',
+        help='Random seed for stochastic vectorizers (atol, adaptive_template) '
+             '(default: 1)'
+    )
+
     # Parallelization options
     parallel_group = parser.add_argument_group('parallelization options')
     
@@ -421,7 +449,18 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
         fm = vectorization['fitted_model']
         if fm is not None:
             args.fitted_model = str(fm)
-    
+
+    if getattr(args, 'fit_split', None) is None and 'fit_split' in vectorization:
+        fs = vectorization['fit_split']
+        if fs is not None:
+            args.fit_split = str(fs)
+
+    if getattr(args, 'random_state', 1) == 1 and 'random_state' in vectorization:
+        # Only override if still at default
+        rs = vectorization['random_state']
+        if rs is not None:
+            args.random_state = int(rs)
+
     # Merge parallelization options
     if args.workers == 1 and 'workers' in parallel_config:
         # Only override if still at default
@@ -588,6 +627,8 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
                 else None
             ),
             'fitted_model': getattr(args, 'fitted_model', None),
+            'fit_split': getattr(args, 'fit_split', None),
+            'random_state': getattr(args, 'random_state', 1),
         },
         'output': {
             'output_dir': str(args.output_dir),
@@ -619,6 +660,7 @@ def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
         max_dimension=args.max_dimension,
         return_barcodes=args.save_barcodes,
         vectorization_method=args.methods,
+        random_state=getattr(args, 'random_state', 1),
     )
 
     sample_range = getattr(args, 'sample_range', None)
@@ -835,7 +877,7 @@ def process_batch(args: argparse.Namespace) -> int:
         if not args.quiet:
             print(f"Found {n_cases} cases to process")
             print("-" * 70)
-        
+
         # Check if dataset-level fitting is needed for grid or learned methods
         needs_sample_range = (
             any(m in _SAMPLE_RANGE_METHODS for m in args.methods)
@@ -853,12 +895,39 @@ def process_batch(args: argparse.Namespace) -> int:
         config_output = output_dir / "batch_config.yaml"
 
         if needs_sample_range or needs_im_range or needs_learned_fit:
+            # Cases used for fitting (all cases unless --fit-split is set)
+            fit_split = getattr(args, 'fit_split', None)
+            if fit_split is not None:
+                if 'split' not in cases_df.columns:
+                    raise ValueError(
+                        f"--fit-split '{fit_split}' requires a 'split' column in the CSV file."
+                    )
+                fit_ids = set(cases_df.loc[cases_df['split'].astype(str) == fit_split, 'id'])
+                if not fit_ids:
+                    raise ValueError(f"No CSV rows have split == '{fit_split}'.")
+            else:
+                fit_ids = set(cases_df['id'])
+
             if not args.quiet:
-                print("Fitting vectorizers across batch...")
+                if fit_split is not None:
+                    print(
+                        f"Fitting vectorizers on {len(fit_ids)} cases with "
+                        f"split == '{fit_split}'..."
+                    )
+                else:
+                    print("Fitting vectorizers across batch...")
+                    print(
+                        "Warning: fitting uses all cases in this CSV. If it contains "
+                        "test cases, test information leaks into the features. Use "
+                        "--fit-split with a 'split' column, or run the training "
+                        "cases first and reuse their batch_config.yaml for the "
+                        "test cases.",
+                        file=sys.stderr
+                    )
             barcode_results = _extract_batch_barcodes(cases_df, args, n_workers)
             valid_barcodes = [
                 r['barcodes'] for r in barcode_results
-                if r['status'] == 'success' and any(
+                if r['status'] == 'success' and r['id'] in fit_ids and any(
                     bc.size > 0 for bc in r['barcodes'].values()
                 )
             ]

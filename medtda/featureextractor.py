@@ -33,6 +33,12 @@ _LEARNED_METHODS = {
     'adaptive_template', 'AdaptiveTemplate',
 }
 
+# Methods with a random component (accept a ``random_state`` parameter)
+_STOCHASTIC_METHODS = {
+    'atol', 'Atol',
+    'adaptive_template', 'AdaptiveTemplate',
+}
+
 
 class FeatureExtractor:
     """
@@ -85,7 +91,11 @@ class FeatureExtractor:
         'CarlssonCoordinates', 'ComplexPolynomial', 'EntropySummary',
         'PersStats', 'PersTropicalCoordinates', 'PersLandscape',
         'PersImage', 'PersLifespan', 'PersSilhouette', 'TemplateFunction'
-        
+    random_state : int, default=1
+        Random seed used by stochastic vectorization methods ('Atol',
+        'AdaptiveTemplate') when fitting. A 'random_state' set through
+        set_vectorization_params() for a method takes precedence.
+
     Examples
     --------
     >>> from medtda import FeatureExtractor
@@ -112,7 +122,8 @@ class FeatureExtractor:
         construction: str = 'T',
         max_dimension: int = -1,
         return_barcodes: bool = False,
-        vectorization_method: Union[str, List[str]] = 'PersStats'
+        vectorization_method: Union[str, List[str]] = 'PersStats',
+        random_state: int = 1
     ):
         """Initialize FeatureExtractor with parameters."""
         # Initialize BarcodeExtractor for PH computation
@@ -133,6 +144,7 @@ class FeatureExtractor:
         
         # Store vectorization parameters
         self.return_barcodes = return_barcodes
+        self.random_state = random_state
         self._vectorization_methods: Dict[str, bool] = {}
         self._vectorization_params: Dict[str, Dict[str, Any]] = {}
         self._fitted_models: Dict[str, Dict[str, Any]] = {}
@@ -219,7 +231,18 @@ class FeatureExtractor:
             If True, execute() returns (features, barcodes) tuple.
         """
         self.return_barcodes = return_barcodes
-    
+
+    def set_random_state(self, random_state: int) -> None:
+        """
+        Set random seed for stochastic vectorization methods.
+
+        Parameters
+        ----------
+        random_state : int
+            Random seed used by 'Atol' and 'AdaptiveTemplate' when fitting.
+        """
+        self.random_state = random_state
+
     # Vectorization method management
     def set_vectorization_method(self, method: str, **params) -> None:
         """
@@ -334,6 +357,7 @@ class FeatureExtractor:
         return {
             **barcode_settings,
             'return_barcodes': self.return_barcodes,
+            'random_state': self.random_state,
             'vectorization_methods': self.get_enabled_vectorization_methods(),
             'vectorization_params': self._vectorization_params.copy()
         }
@@ -399,7 +423,7 @@ class FeatureExtractor:
                         dim_models[dim_key] = vectorizers.fit_atol(
                             dim_bcs,
                             n_clusters=params.get('n_clusters', 2),
-                            random_state=params.get('random_state', 1),
+                            random_state=params.get('random_state', self.random_state),
                         )
                     elif method_name in ('template_function', 'TemplateFunction'):
                         dim_models[dim_key] = vectorizers.fit_template_function(
@@ -411,7 +435,7 @@ class FeatureExtractor:
                         dim_models[dim_key] = vectorizers.fit_adaptive_template(
                             dim_bcs,
                             n_components=params.get('n_components', 25),
-                            random_state=params.get('random_state', 1),
+                            random_state=params.get('random_state', self.random_state),
                         )
                 self._fitted_models[method_name] = dim_models
 
@@ -500,6 +524,8 @@ class FeatureExtractor:
 
             for dim_key, barcode in barcodes.items():
                 call_params = dict(method_params)
+                if method_name in _STOCHASTIC_METHODS:
+                    call_params.setdefault('random_state', self.random_state)
                 if method_name in _LEARNED_METHODS and dim_key in fitted_by_dim:
                     fitted_val = fitted_by_dim[dim_key]
                     if method_name in ('atol', 'Atol'):
