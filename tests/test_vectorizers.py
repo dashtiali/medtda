@@ -438,6 +438,24 @@ class TestFixedRangeSupport:
         assert not recorded
         assert vec.shape == (25,)
 
+    def test_unset_range_warns_once_until_reset(self):
+        """The per-image scaling warning is shown once per method until reset."""
+        import warnings
+        bar = np.array([[0.1, 0.5], [0.2, 0.9]])
+
+        with warnings.catch_warnings(record=True) as recorded:
+            warnings.simplefilter("always")
+            for _ in range(5):
+                vectorizers.betti_curve(bar, resolution=10)
+                vectorizers.persistence_image(bar, resolution=5)
+        messages = [str(w.message) for w in recorded]
+        assert sum('betti_curve' in m for m in messages) == 1
+        assert sum('persistence_image' in m for m in messages) == 1
+
+        vectorizers.reset_warnings()
+        with pytest.warns(UserWarning, match="betti_curve"):
+            vectorizers.betti_curve(bar, resolution=10)
+
     def test_invalid_range_length_raises(self, sample_barcode):
         """Invalid sample_range or im_range lengths raise ValueError."""
         with pytest.raises(ValueError, match="sample_range"):

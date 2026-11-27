@@ -44,18 +44,50 @@ from sklearn.mixture import BayesianGaussianMixture
 from .extra_gudhi import Entropy, Lifespan
 
 
+# Messages of warnings already issued in this session (see _warn_once)
+_ISSUED_WARNINGS: set = set()
+
+
+def _warn_once(message: str, stacklevel: int = 2) -> None:
+    """
+    Issue a UserWarning only the first time a given message is seen.
+
+    Vectorizers are called once per image and per homology dimension, so a
+    plain ``warnings.warn`` would repeat the same message for every image.
+
+    Parameters
+    ----------
+    message : str
+        Warning message.
+    stacklevel : int, default=2
+        Stack level relative to the caller of ``_warn_once``.
+    """
+    if message in _ISSUED_WARNINGS:
+        return
+    _ISSUED_WARNINGS.add(message)
+    warnings.warn(message, UserWarning, stacklevel=stacklevel + 1)
+
+
+def reset_warnings() -> None:
+    """
+    Reset the record of issued vectorization warnings.
+
+    After calling this, each vectorization warning is shown again once.
+    """
+    _ISSUED_WARNINGS.clear()
+
+
 def _resolve_sample_range(
     sample_range: Optional[Sequence[float]],
     method_name: str,
 ) -> List[float]:
     """Validate sample_range or return [nan, nan] with a per-image scaling warning."""
     if sample_range is None:
-        warnings.warn(
+        _warn_once(
             f"{method_name}: 'sample_range' is not set; domain will be auto-scaled "
             "per barcode, which may make features incomparable across images. "
             "Pass a fixed sample_range=(min, max) or call FeatureExtractor.fit() "
             "for dataset-level consistency.",
-            UserWarning,
             stacklevel=3,
         )
         return [np.nan, np.nan]
@@ -72,12 +104,11 @@ def _resolve_im_range(
 ) -> List[float]:
     """Validate im_range or return [nan]*4 with a per-image scaling warning."""
     if im_range is None:
-        warnings.warn(
+        _warn_once(
             f"{method_name}: 'im_range' is not set; grid bounds will be auto-scaled "
             "per barcode, which may make features incomparable across images. "
             "Pass a fixed im_range=(b_min, b_max, p_min, p_max) or call "
             "FeatureExtractor.fit() for dataset-level consistency.",
-            UserWarning,
             stacklevel=3,
         )
         return [np.nan, np.nan, np.nan, np.nan]
@@ -665,11 +696,10 @@ def atol(
 
     clean = _clean_barcode(barcode)
     if fitted_model is None:
-        warnings.warn(
+        _warn_once(
             "atol: 'fitted_model' is not set; fitting KMeans on a single barcode, "
             "which may make features incomparable across images. Call "
             "FeatureExtractor.fit() for dataset-level consistency.",
-            UserWarning,
             stacklevel=2,
         )
         if len(clean) == 0:
@@ -776,11 +806,10 @@ def template_function(
     clean = _clean_barcode(barcode)
 
     if centers is None or delta is None:
-        warnings.warn(
+        _warn_once(
             "template_function: 'centers'/'delta' are not set; fitting grid on a "
             "single barcode, which may make features incomparable across images. "
             "Call FeatureExtractor.fit() for dataset-level consistency.",
-            UserWarning,
             stacklevel=2,
         )
         if len(clean) == 0:
@@ -888,11 +917,10 @@ def adaptive_template(
 
     clean = _clean_barcode(barcode)
     if fitted_ellipses is None:
-        warnings.warn(
+        _warn_once(
             "adaptive_template: 'fitted_ellipses' is not set; fitting GMM on a "
             "single barcode, which may make features incomparable across images. "
             "Call FeatureExtractor.fit() for dataset-level consistency.",
-            UserWarning,
             stacklevel=2,
         )
         if len(clean) == 0:

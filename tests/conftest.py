@@ -7,6 +7,16 @@ import numpy as np
 import os
 from pathlib import Path
 
+from medtda import vectorizers
+
+
+@pytest.fixture(autouse=True)
+def reset_vectorization_warnings():
+    """Reset once-per-session vectorization warnings so each test sees them"""
+    vectorizers.reset_warnings()
+    yield
+    vectorizers.reset_warnings()
+
 
 @pytest.fixture
 def test_data_dir():
