@@ -34,7 +34,6 @@ All methods support both snake_case names (e.g., 'persistence_stats') and
 PascalCase aliases (e.g., 'PersStats') for backward compatibility.
 """
 
-import warnings
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
@@ -42,39 +41,8 @@ from gudhi import representations
 from sklearn.cluster import KMeans
 from sklearn.mixture import BayesianGaussianMixture
 from .extra_gudhi import Entropy, Lifespan
-
-
-# Messages of warnings already issued in this session (see _warn_once)
-_ISSUED_WARNINGS: set = set()
-
-
-def _warn_once(message: str, stacklevel: int = 2) -> None:
-    """
-    Issue a UserWarning only the first time a given message is seen.
-
-    Vectorizers are called once per image and per homology dimension, so a
-    plain ``warnings.warn`` would repeat the same message for every image.
-
-    Parameters
-    ----------
-    message : str
-        Warning message.
-    stacklevel : int, default=2
-        Stack level relative to the caller of ``_warn_once``.
-    """
-    if message in _ISSUED_WARNINGS:
-        return
-    _ISSUED_WARNINGS.add(message)
-    warnings.warn(message, UserWarning, stacklevel=stacklevel + 1)
-
-
-def reset_warnings() -> None:
-    """
-    Reset the record of issued vectorization warnings.
-
-    After calling this, each vectorization warning is shown again once.
-    """
-    _ISSUED_WARNINGS.clear()
+from .base import warn_once as _warn_once
+from .base import reset_warnings  # noqa: F401  (public alias: vectorizers.reset_warnings)
 
 
 def _resolve_sample_range(

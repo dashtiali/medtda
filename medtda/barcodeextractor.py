@@ -44,6 +44,9 @@ class BarcodeExtractor:
     label : int or None, default=None
         For multi-label masks, which label value to consider as foreground.
         If None, treat mask as binary (any non-zero value is foreground).
+        Changed in version 0.2.0: the default was 1. Masks with several
+        labels now use all non-zero labels unless a label is set
+        (a warning is shown once).
     crop_to_roi : bool, default=True
         If True and a mask is provided, crop image and mask to the bounding
         box of the ROI with padding. This reduces memory usage and speeds up

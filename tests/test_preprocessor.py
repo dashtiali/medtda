@@ -259,6 +259,32 @@ class TestPreprocessorMultiLabelSupport:
         assert preprocessed[0, 0] == 0  # Background
         assert metadata['label'] is None
 
+    def test_label_none_multilabel_mask_warns_once(self, sample_2d_multilabel_mask):
+        """Test label=None on a multi-label mask warns once about merged labels."""
+        import warnings
+        image = np.ones((50, 50)) * 100
+        preprocessor = Preprocessor(background_value=0, crop_to_roi=False)
+
+        with warnings.catch_warnings(record=True) as recorded:
+            warnings.simplefilter("always")
+            for _ in range(3):
+                preprocessor.preprocess(image, sample_2d_multilabel_mask)
+        merged = [w for w in recorded if "several non-zero labels" in str(w.message)]
+        assert len(merged) == 1
+
+    def test_no_label_warning_for_binary_or_selected_label(self, sample_2d_multilabel_mask):
+        """Test no merged-label warning for 0/255 masks or when a label is set."""
+        import warnings
+        image = np.ones((50, 50)) * 100
+        binary_255 = (sample_2d_multilabel_mask > 0).astype(np.uint8) * 255
+        preprocessor = Preprocessor(background_value=0, crop_to_roi=False)
+
+        with warnings.catch_warnings(record=True) as recorded:
+            warnings.simplefilter("always")
+            preprocessor.preprocess(image, binary_255)
+            preprocessor.preprocess(image, sample_2d_multilabel_mask, label=2)
+        assert not [w for w in recorded if "several non-zero labels" in str(w.message)]
+
 
 class TestPreprocessAndSave:
     """Tests for preprocess_and_save method."""

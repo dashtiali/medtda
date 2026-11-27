@@ -4,7 +4,42 @@ Base utilities for MedTDA.
 This module provides common validation functions used across the package.
 """
 
+import warnings
 import numpy as np
+
+
+# Messages of warnings already issued in this session (see warn_once)
+_ISSUED_WARNINGS: set = set()
+
+
+def warn_once(message: str, stacklevel: int = 2) -> None:
+    """
+    Issue a UserWarning only the first time a given message is seen.
+
+    Vectorization and preprocessing run once per image (and per homology
+    dimension), so a plain ``warnings.warn`` would repeat the same message
+    for every image in a dataset.
+
+    Parameters
+    ----------
+    message : str
+        Warning message.
+    stacklevel : int, default=2
+        Stack level relative to the caller of ``warn_once``.
+    """
+    if message in _ISSUED_WARNINGS:
+        return
+    _ISSUED_WARNINGS.add(message)
+    warnings.warn(message, UserWarning, stacklevel=stacklevel + 1)
+
+
+def reset_warnings() -> None:
+    """
+    Reset the record of issued once-per-session warnings.
+
+    After calling this, each MedTDA warning is shown again once.
+    """
+    _ISSUED_WARNINGS.clear()
 
 
 def validate_barcode(barcode):

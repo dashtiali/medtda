@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .loaders import load_image, load_mask, save_image
 from .utils import normalize_image, apply_mask, crop_to_roi, resample_image
+from .base import warn_once
 
 # Sentinel value to distinguish "not provided" from "None"
 _UNSET = object()
@@ -52,6 +53,9 @@ class Preprocessor:
     label : int or None, default=None
         For multi-label masks, which label value to consider as foreground.
         If None, treat mask as binary (any non-zero value is foreground).
+        Changed in version 0.2.0: the default was 1. Masks with several
+        labels now use all non-zero labels unless a label is set
+        (a warning is shown once).
     crop_to_roi : bool, default=True
         If True and a mask is provided, crop image and mask to the bounding
         box of the ROI with padding. This reduces memory usage and speeds up
@@ -275,6 +279,18 @@ class Preprocessor:
         transforms = []
         crop_info = None
         
+        # Without a label, all non-zero values are foreground; tell the user
+        # when this merges several labels (default changed from 1 in 0.2.0)
+        if mask_array is not None and label is None:
+            if np.count_nonzero(np.unique(mask_array)) > 1:
+                warn_once(
+                    "Mask contains several non-zero labels and label=None, so all "
+                    "of them are treated as one foreground region. Set label=<value> "
+                    "to use a single label. (The default label changed from 1 to "
+                    "None in version 0.2.0.)",
+                    stacklevel=2,
+                )
+
         # Validate that the specified label exists in the mask (if provided)
         if mask_array is not None and label is not None:
             unique_labels = np.unique(mask_array)

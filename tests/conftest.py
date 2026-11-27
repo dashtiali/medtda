@@ -7,15 +7,15 @@ import numpy as np
 import os
 from pathlib import Path
 
-from medtda import vectorizers
+from medtda import base
 
 
 @pytest.fixture(autouse=True)
-def reset_vectorization_warnings():
-    """Reset once-per-session vectorization warnings so each test sees them"""
-    vectorizers.reset_warnings()
+def reset_warning_registry():
+    """Reset once-per-session warnings so each test sees them"""
+    base.reset_warnings()
     yield
-    vectorizers.reset_warnings()
+    base.reset_warnings()
 
 
 @pytest.fixture
