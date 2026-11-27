@@ -248,6 +248,27 @@ class TestFeatureExtractorExecute:
         assert len(h0) == 4
         assert all(np.isfinite(features[k]) for k in features)
 
+    def test_persistence_curve_uses_fitted_range(self):
+        """Test that fit() sets a dataset-level sample_range for persistence_curve."""
+        extractor = FeatureExtractor(
+            normalize=False,
+            vectorization_method='persistence_curve'
+        )
+        extractor.set_vectorization_params(
+            'persistence_curve', curve='normalized_life', resolution=20, sigma=0.05
+        )
+        rng = np.random.default_rng(0)
+        images = [rng.random((20, 20)) for _ in range(3)]
+        extractor.fit(images)
+
+        params = extractor.get_vectorization_params('persistence_curve')
+        assert len(params['sample_range']) == 2
+        assert params['curve'] == 'normalized_life'
+
+        features = extractor.execute(images[0])
+        h0 = [k for k in features if k.startswith('persistence_curve_H0_')]
+        assert len(h0) == 20
+
     def test_execute_with_return_barcodes(self):
         """Test execute with return_barcodes=True."""
         extractor = FeatureExtractor(

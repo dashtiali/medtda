@@ -18,6 +18,7 @@ from . import vectorizers
 _SAMPLE_RANGE_METHODS = {
     'betti_curve', 'BettiCurve',
     'entropy_summary', 'EntropySummary',
+    'persistence_curve', 'PersCurve',
     'persistence_landscape', 'PersLandscape',
     'persistence_lifespan', 'PersLifespan',
     'persistence_silhouette', 'PersSilhouette',
@@ -92,7 +93,7 @@ class FeatureExtractor:
         Single method name or list of method names to apply.
         Options: 'AdaptiveTemplate', 'Atol', 'BettiCurve',
         'CarlssonCoordinates', 'ComplexPolynomial', 'EntropySummary',
-        'PersStats', 'PersTropicalCoordinates', 'PersLandscape',
+        'PersCurve', 'PersStats', 'PersTropicalCoordinates', 'PersLandscape',
         'PersImage', 'PersLifespan', 'PersSilhouette', 'TemplateFunction',
         'TopologicalVector'
     random_state : int, default=1

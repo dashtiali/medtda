@@ -20,6 +20,7 @@ Available Methods
 - carlsson_coordinates : Carlsson algebraic coordinate invariants
 - complex_polynomial : Complex polynomial coefficients from diagram roots
 - entropy_summary : Entropy-based summary function
+- persistence_curve : Persistence curve framework (Chung & Lawson), optional Gaussian smoothing
 - persistence_image : 2D image representation
 - persistence_landscape : Piecewise-linear landscape functions
 - persistence_lifespan : Normalized lifespan curve
@@ -39,6 +40,7 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 from gudhi import representations
+from scipy.special import ndtr
 from sklearn.cluster import KMeans
 from sklearn.mixture import BayesianGaussianMixture
 from .extra_gudhi import Entropy, Lifespan
@@ -336,6 +338,149 @@ def persistence_silhouette(barcode, resolution=100, weight=1, sample_range=None)
         feature_vector = np.zeros(resolution)
 
     return feature_vector
+
+
+_PERSISTENCE_CURVES = (
+    'betti', 'normalized_betti', 'betti_entropy',
+    'life', 'normalized_life', 'life_entropy',
+    'midlife', 'normalized_midlife', 'midlife_entropy',
+)
+
+
+def _curve_weights(clean: np.ndarray, curve: str) -> Optional[np.ndarray]:
+    """Return per-point weights psi(b, d) for a persistence curve, or None if undefined."""
+    n = clean.shape[0]
+    if curve in ('betti', 'normalized_betti', 'betti_entropy'):
+        if curve == 'betti':
+            return np.ones(n)
+        if curve == 'normalized_betti':
+            return np.full(n, 1.0 / n)
+        return np.full(n, np.log(n) / n)
+
+    if 'midlife' in curve:
+        if curve == 'midlife':
+            return 0.5 * (clean[:, 0] + clean[:, 1])
+        # Normalized and entropy forms use (b + d) / sum(b + d) as a proportion
+        values = clean[:, 0] + clean[:, 1]
+    else:
+        values = clean[:, 1] - clean[:, 0]
+        if curve == 'life':
+            return values
+
+    if np.any(values <= 0):
+        return None
+    p = values / np.sum(values)
+    if curve.startswith('normalized'):
+        return p
+    return -p * np.log(p)
+
+
+def persistence_curve(
+    barcode: np.ndarray,
+    curve: str = 'betti',
+    resolution: int = 100,
+    sample_range: Optional[Sequence[float]] = None,
+    sigma: Optional[float] = None,
+) -> np.ndarray:
+    """
+    Compute persistence curve vectorization.
+
+    Implements the persistence curve framework of Chung and Lawson (2022):
+    the curve value at filtration value t is ``sum psi(b, d)`` over the
+    diagram points alive at t, i.e. with ``b <= t < d``. With ``sigma`` set,
+    the hard window is replaced by the Gaussian persistence curve of Chung,
+    Hull and Lawson (2020): ``sum psi(b, d) * Phi((t - b) / sigma) *
+    Phi((d - t) / sigma)``, where Phi is the standard normal CDF.
+
+    Parameters
+    ----------
+    barcode : numpy.ndarray
+        Persistence diagram as n x 2 array (birth, death).
+    curve : str, default='betti'
+        Choice of psi, following Table 1 of Chung and Lawson (2022), with n
+        the number of points, ``L = sum(d - b)`` and ``M = sum(b + d)``:
+
+        - ``'betti'``: 1 (Betti curve)
+        - ``'normalized_betti'``: 1 / n
+        - ``'betti_entropy'``: -(1 / n) log(1 / n)
+        - ``'life'``: d - b (lifespan curve)
+        - ``'normalized_life'``: (d - b) / L
+        - ``'life_entropy'``: -((d - b) / L) log((d - b) / L)
+        - ``'midlife'``: (b + d) / 2
+        - ``'normalized_midlife'``: (b + d) / M
+        - ``'midlife_entropy'``: -((b + d) / M) log((b + d) / M)
+    resolution : int, default=100
+        Number of sample points for the curve.
+    sample_range : sequence of float, optional
+        Fixed filtration domain [x_min, x_max] for sampling. If None,
+        auto-scales to the input barcode (with a warning).
+    sigma : float, optional
+        Standard deviation of the Gaussian smoothing. If None, the
+        unsmoothed curve is returned.
+
+    Returns
+    -------
+    numpy.ndarray
+        Feature vector of length resolution.
+
+    Notes
+    -----
+    The normalized and entropy midlife curves need ``b + d > 0`` for every
+    point, so that ``(b + d) / M`` is a proportion. This holds for
+    non-negative filtration values (e.g. normalized intensities) but not
+    always for CT Hounsfield units or superlevel filtrations, which use
+    negated intensities. When it does not hold, a warning is issued once and
+    a zero vector is returned.
+    """
+    if curve not in _PERSISTENCE_CURVES:
+        raise ValueError(
+            f"curve must be one of {', '.join(_PERSISTENCE_CURVES)}, got {curve!r}."
+        )
+    if isinstance(resolution, bool) or not isinstance(resolution, int) or resolution < 1:
+        raise ValueError(f"resolution must be a positive integer, got {resolution!r}.")
+    if sigma is not None and not sigma > 0:
+        raise ValueError(f"sigma must be positive or None, got {sigma!r}.")
+
+    resolved_range = _resolve_sample_range(sample_range, "persistence_curve")
+    clean = _clean_barcode(barcode)
+    out = np.zeros(resolution, dtype=float)
+    if clean.shape[0] == 0:
+        return out
+
+    weights = _curve_weights(clean, curve)
+    if weights is None:
+        _warn_once(
+            f"persistence_curve: curve={curve!r} needs b + d > 0 (or d > b) for "
+            "every bar; returning zeros. Use 'midlife' or a non-negative "
+            "intensity range for these curves.",
+            stacklevel=2,
+        )
+        return out
+
+    lo, hi = resolved_range
+    if np.isnan(lo):
+        lo = float(np.min(clean[:, 0]))
+    if np.isnan(hi):
+        hi = float(np.max(clean[:, 1]))
+    t = np.linspace(lo, hi, resolution)
+
+    if sigma is None:
+        # Each bar adds its weight from the first sample with t >= b up to
+        # (not including) the first sample with t >= d.
+        start = np.searchsorted(t, clean[:, 0], side='left')
+        stop = np.searchsorted(t, clean[:, 1], side='left')
+        delta = (np.bincount(start, weights=weights, minlength=resolution + 1)
+                 - np.bincount(stop, weights=weights, minlength=resolution + 1))
+        return np.cumsum(delta)[:resolution]
+
+    # Points are processed in blocks to keep memory at O(block * resolution).
+    block = max(1, 2_000_000 // resolution)
+    for start_idx in range(0, clean.shape[0], block):
+        part = clean[start_idx:start_idx + block]
+        window = (ndtr((t - part[:, :1]) / sigma)
+                  * ndtr((part[:, 1:] - t) / sigma))
+        out += weights[start_idx:start_idx + block] @ window
+    return out
 
 
 def persistence_stats(barcode):
@@ -1022,6 +1167,7 @@ VECTORIZATION_METHODS = {
     'carlsson_coordinates': carlsson_coordinates,
     'complex_polynomial': complex_polynomial,
     'entropy_summary': entropy_summary,
+    'persistence_curve': persistence_curve,
     'persistence_image': persistence_image,
     'persistence_landscape': persistence_landscape,
     'persistence_lifespan': persistence_lifespan,
@@ -1037,6 +1183,7 @@ VECTORIZATION_METHODS = {
     'CarlssonCoordinates': carlsson_coordinates,
     'ComplexPolynomial': complex_polynomial,
     'EntropySummary': entropy_summary,
+    'PersCurve': persistence_curve,
     'PersImage': persistence_image,
     'PersLandscape': persistence_landscape,
     'PersLifespan': persistence_lifespan,

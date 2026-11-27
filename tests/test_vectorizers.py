@@ -240,6 +240,115 @@ class TestComplexPolynomial:
             vectorizers.complex_polynomial(sample_barcode, polynomial_type="X")
 
 
+class TestPersistenceCurve:
+    """Tests for the persistence curve framework (Chung & Lawson)."""
+
+    # Example 1 of Chung & Lawson (2022)
+    PAPER_DIAGRAM = np.array([[1, 2], [2, 4], [2, 4], [3, 5], [1, 5]], dtype=float)
+
+    def test_paper_example_values(self):
+        """Test the lifespan and Betti curves at t=2 from the paper's Example 1."""
+        life = vectorizers.persistence_curve(
+            self.PAPER_DIAGRAM, curve='life', resolution=5, sample_range=[0, 4]
+        )
+        betti = vectorizers.persistence_curve(
+            self.PAPER_DIAGRAM, curve='betti', resolution=5, sample_range=[0, 4]
+        )
+        assert life[2] == pytest.approx(8.0)
+        assert betti[2] == pytest.approx(3.0)
+
+    def test_betti_matches_gudhi(self):
+        """Test that the Betti curve agrees with GUDHI's BettiCurve."""
+        from gudhi.representations import BettiCurve
+        rng = np.random.default_rng(0)
+        births = rng.uniform(0, 1, 200)
+        barcode = np.column_stack((births, births + rng.exponential(0.2, 200)))
+        result = vectorizers.persistence_curve(
+            barcode, curve='betti', resolution=50, sample_range=[0, 2]
+        )
+        expected = BettiCurve(resolution=50, sample_range=[0, 2]).fit_transform([barcode])[0]
+        np.testing.assert_allclose(result, expected)
+
+    def test_weight_formulas(self):
+        """Test psi for each curve at a filtration value where all points are alive."""
+        barcode = np.array([[1.0, 3.0], [2.0, 6.0]])
+        n, life, mid = 2, np.array([2.0, 4.0]), np.array([4.0, 8.0])
+        pl, pm = life / life.sum(), mid / mid.sum()
+        expected = {
+            'betti': 2.0,
+            'normalized_betti': 1.0,
+            'betti_entropy': np.log(n),
+            'life': 6.0,
+            'normalized_life': 1.0,
+            'life_entropy': -np.sum(pl * np.log(pl)),
+            'midlife': 6.0,
+            'normalized_midlife': 1.0,
+            'midlife_entropy': -np.sum(pm * np.log(pm)),
+        }
+        for curve, value in expected.items():
+            # Samples at 0, 1, 2, 3, ...; both bars are alive at t=2
+            result = vectorizers.persistence_curve(
+                barcode, curve=curve, resolution=7, sample_range=[0, 6]
+            )
+            assert result[2] == pytest.approx(value), curve
+
+    def test_half_open_window(self):
+        """Test that a bar counts at its birth but not at its death."""
+        barcode = np.array([[1.0, 3.0]])
+        result = vectorizers.persistence_curve(barcode, resolution=5, sample_range=[0, 4])
+        np.testing.assert_allclose(result, [0, 1, 1, 0, 0])
+
+    def test_gaussian_smoothing(self):
+        """Test the Gaussian curve: smooth, and close to the hard curve for small sigma."""
+        from scipy.stats import norm
+        barcode = np.array([[1.0, 3.0], [2.0, 5.0]])
+        t = np.linspace(0, 6, 61)
+        result = vectorizers.persistence_curve(
+            barcode, resolution=61, sample_range=[0, 6], sigma=0.5
+        )
+        expected = sum(
+            norm.cdf((t - b) / 0.5) * norm.cdf((d - t) / 0.5) for b, d in barcode
+        )
+        np.testing.assert_allclose(result, expected)
+        sharp = vectorizers.persistence_curve(
+            barcode, resolution=61, sample_range=[0.05, 6.05], sigma=1e-6
+        )
+        hard = vectorizers.persistence_curve(
+            barcode, resolution=61, sample_range=[0.05, 6.05]
+        )
+        np.testing.assert_allclose(sharp, hard, atol=1e-9)
+
+    def test_empty_and_diagonal_barcode(self, empty_barcode):
+        """Test zero output for empty or diagonal-only barcodes."""
+        assert np.all(vectorizers.persistence_curve(
+            empty_barcode, resolution=8, sample_range=[0, 1]) == 0)
+        diag = np.array([[0.5, 0.5]])
+        assert np.all(vectorizers.persistence_curve(
+            diag, curve='life_entropy', resolution=8, sample_range=[0, 1]) == 0)
+
+    def test_negative_midlife_warns_and_returns_zeros(self):
+        """Test normalized midlife curves on negative filtration values."""
+        barcode = np.array([[-5.0, -1.0], [-3.0, 2.0]])
+        with pytest.warns(UserWarning, match="b \\+ d > 0"):
+            result = vectorizers.persistence_curve(
+                barcode, curve='midlife_entropy', resolution=6, sample_range=[-5, 2]
+            )
+        assert np.all(result == 0)
+        plain = vectorizers.persistence_curve(
+            barcode, curve='midlife', resolution=6, sample_range=[-5, 2]
+        )
+        assert np.any(plain != 0)
+
+    def test_invalid_params_raise(self, sample_barcode):
+        """Test validation of curve, resolution and sigma."""
+        with pytest.raises(ValueError):
+            vectorizers.persistence_curve(sample_barcode, curve='unknown')
+        with pytest.raises(ValueError):
+            vectorizers.persistence_curve(sample_barcode, resolution=0)
+        with pytest.raises(ValueError):
+            vectorizers.persistence_curve(sample_barcode, sigma=0)
+
+
 class TestTopologicalVector:
     """Tests for topological vector vectorization."""
 
@@ -427,6 +536,7 @@ class TestVectorizationMethodsDict:
             'carlsson_coordinates',
             'complex_polynomial',
             'entropy_summary',
+            'persistence_curve',
             'persistence_image',
             'persistence_landscape',
             'persistence_lifespan',
@@ -442,6 +552,7 @@ class TestVectorizationMethodsDict:
             'CarlssonCoordinates',
             'ComplexPolynomial',
             'EntropySummary',
+            'PersCurve',
             'PersImage',
             'PersLandscape',
             'PersLifespan',
@@ -474,6 +585,7 @@ class TestFixedRangeSupport:
     @pytest.mark.parametrize("method_name", [
         "betti_curve",
         "entropy_summary",
+        "persistence_curve",
         "persistence_landscape",
         "persistence_lifespan",
         "persistence_silhouette",
