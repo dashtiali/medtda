@@ -5,9 +5,13 @@ This module provides functions to load medical images and masks from various
 file formats, supporting 2D (PNG, JPG, JPEG, TIFF, PGM) and 3D/4D (NIfTI, NRRD, MHA, MHD, DICOM) formats.
 """
 
+import warnings
 import numpy as np
 from pathlib import Path
 from typing import Union, Tuple, Optional
+
+# DICOM tag for Photometric Interpretation (e.g., MONOCHROME1, MONOCHROME2)
+_DICOM_PHOTOMETRIC_TAG = '0028|0004'
 
 try:
     import SimpleITK as sitk
@@ -47,7 +51,13 @@ def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
         - 'direction': Direction cosines (tuple or None for 2D)
         - 'dtype': Original data type
         - 'format': File format
-        
+        - 'photometric_interpretation': DICOM only, as stored in the file
+          (e.g., 'MONOCHROME1'). MONOCHROME1 pixel data is already inverted
+          by SimpleITK, so higher values are always brighter.
+        - 'series_id': DICOM series directories only, the loaded series.
+          If a directory holds several series, only the first is loaded
+          (with a warning).
+
     Raises
     ------
     FileNotFoundError
@@ -136,20 +146,33 @@ def _load_3d_image(path: Path) -> Tuple[np.ndarray, dict]:
         # Convert to float64
         image_array = image_array.astype(np.float64)
         spacing = sitk_image.GetSpacing()
+        origin = sitk_image.GetOrigin()
+        direction = sitk_image.GetDirection()
+        is_dicom = path.suffix.lower() in ('.dcm', '.dicom')
 
-        # Single-slice DICOM files are returned as (1, H, W) by SimpleITK
-        if path.suffix.lower() in ('.dcm', '.dicom') and image_array.ndim == 3 and image_array.shape[0] == 1:
+        # Single-slice DICOM files are returned as (1, H, W) by SimpleITK;
+        # keep spacing, origin, and direction consistent with the 2D array
+        if is_dicom and image_array.ndim == 3 and image_array.shape[0] == 1:
             image_array = image_array[0]
             spacing = spacing[:2]
+            origin = origin[:2]
+            direction = (direction[0], direction[1], direction[3], direction[4])
 
         metadata = {
             'spacing': spacing,
-            'origin': sitk_image.GetOrigin(),
-            'direction': sitk_image.GetDirection(),
+            'origin': origin,
+            'direction': direction,
             'dtype': str(image_array.dtype),
             'format': path.suffix.lower()
         }
-        
+
+        # SimpleITK already inverts MONOCHROME1 pixel data on reading,
+        # so the original photometric interpretation is only recorded here
+        if is_dicom and sitk_image.HasMetaDataKey(_DICOM_PHOTOMETRIC_TAG):
+            metadata['photometric_interpretation'] = (
+                sitk_image.GetMetaData(_DICOM_PHOTOMETRIC_TAG).strip()
+            )
+
         return image_array, metadata
         
     except Exception as e:
@@ -168,12 +191,22 @@ def _load_dicom_series(path: Path) -> Tuple[np.ndarray, dict]:
     if not series_ids:
         raise ValueError(f"No DICOM series found in directory: {path}")
 
+    if len(series_ids) > 1:
+        warnings.warn(
+            f"Directory {path} contains {len(series_ids)} DICOM series; only the "
+            f"first ({series_ids[0]}) is loaded. Put each series in its own "
+            f"directory to load the others.",
+            UserWarning,
+            stacklevel=3,
+        )
+
     try:
         dicom_files = sitk.ImageSeriesReader.GetGDCMSeriesFileNames(
             str(path), series_ids[0]
         )
         reader = sitk.ImageSeriesReader()
         reader.SetFileNames(dicom_files)
+        reader.MetaDataDictionaryArrayUpdateOn()
         sitk_image = reader.Execute()
         image_array = sitk.GetArrayFromImage(sitk_image).astype(np.float64)
 
@@ -183,7 +216,15 @@ def _load_dicom_series(path: Path) -> Tuple[np.ndarray, dict]:
             'direction': sitk_image.GetDirection(),
             'dtype': str(image_array.dtype),
             'format': 'dicom_series',
+            'series_id': series_ids[0],
         }
+
+        # SimpleITK already inverts MONOCHROME1 pixel data on reading,
+        # so the original photometric interpretation is only recorded here
+        if reader.HasMetaDataKey(0, _DICOM_PHOTOMETRIC_TAG):
+            metadata['photometric_interpretation'] = (
+                reader.GetMetaData(0, _DICOM_PHOTOMETRIC_TAG).strip()
+            )
         return image_array, metadata
     except Exception as e:
         raise ValueError(f"Error loading DICOM series from {path}: {str(e)}")

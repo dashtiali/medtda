@@ -251,3 +251,79 @@ class TestLoadDicom:
         with tempfile.TemporaryDirectory() as tmpdir:
             with pytest.raises(ValueError, match="No DICOM series found"):
                 load_image(tmpdir)
+
+    def _write_series(self, sitk, series_dir, series_uid, arr):
+        """Write a 3D array as a DICOM series with the given SeriesInstanceUID."""
+        writer = sitk.ImageFileWriter()
+        writer.KeepOriginalImageUIDOn()
+        for z in range(arr.shape[0]):
+            slice_img = sitk.GetImageFromArray(arr[z])
+            slice_img.SetMetaData("0020|000e", series_uid)
+            slice_img.SetMetaData("0020|0032", f"0\\0\\{z * 2.0}")
+            slice_img.SetMetaData("0020|0013", str(z + 1))
+            writer.SetFileName(str(series_dir / f"{series_uid}_{z:02d}.dcm"))
+            writer.Execute(slice_img)
+
+    def test_single_2d_dicom_metadata_is_2d(self):
+        """Test single-slice DICOM spacing, origin, and direction are all 2D."""
+        sitk = pytest.importorskip("SimpleITK")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dcm_path = Path(tmpdir) / "slice.dcm"
+            sitk.WriteImage(sitk.GetImageFromArray(np.zeros((8, 8), dtype=np.int16)), str(dcm_path))
+
+            _, metadata = load_image(dcm_path)
+            assert len(metadata['spacing']) == 2
+            assert len(metadata['origin']) == 2
+            assert len(metadata['direction']) == 4
+            assert metadata['photometric_interpretation'] == 'MONOCHROME2'
+
+    def test_monochrome1_dicom_is_inverted_once(self):
+        """Test MONOCHROME1 data is inverted by the reader (higher = brighter)."""
+        sitk = pytest.importorskip("SimpleITK")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            arr = np.array([[0, 100], [1000, 4095]], dtype=np.uint16)
+            dcm_path = Path(tmpdir) / "mono1.dcm"
+            sitk.WriteImage(sitk.GetImageFromArray(arr), str(dcm_path))
+            # SimpleITK always writes MONOCHROME2; patch the tag (same length)
+            raw = dcm_path.read_bytes()
+            assert raw.count(b"MONOCHROME2 ") == 1
+            dcm_path.write_bytes(raw.replace(b"MONOCHROME2 ", b"MONOCHROME1 "))
+
+            loaded, metadata = load_image(dcm_path)
+            assert metadata['photometric_interpretation'] == 'MONOCHROME1'
+            # Stored 0 must become the brightest value, stored 4095 the darkest
+            assert loaded[0, 0] == loaded.max()
+            assert loaded[1, 1] == loaded.min()
+            np.testing.assert_allclose(
+                np.diff(loaded.ravel()), -np.diff(arr.ravel().astype(np.int64))
+            )
+
+    def test_multiple_series_directory_warns(self):
+        """Test a directory with several series warns and loads the first."""
+        sitk = pytest.importorskip("SimpleITK")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            series_dir = Path(tmpdir) / "mixed"
+            series_dir.mkdir()
+            self._write_series(sitk, series_dir, "1.2.3.4.5.1", np.zeros((3, 8, 8), dtype=np.int16))
+            self._write_series(sitk, series_dir, "1.2.3.4.5.2", np.ones((2, 8, 8), dtype=np.int16))
+
+            with pytest.warns(UserWarning, match="2 DICOM series"):
+                loaded, metadata = load_image(series_dir)
+            assert metadata['series_id'] in ("1.2.3.4.5.1", "1.2.3.4.5.2")
+            assert loaded.ndim == 3
+
+    def test_single_series_directory_no_warning(self):
+        """Test a directory with one series loads without warnings."""
+        sitk = pytest.importorskip("SimpleITK")
+        import warnings
+        with tempfile.TemporaryDirectory() as tmpdir:
+            series_dir = Path(tmpdir) / "single"
+            series_dir.mkdir()
+            self._write_series(sitk, series_dir, "1.2.3.4.5.9", np.zeros((3, 8, 8), dtype=np.int16))
+
+            with warnings.catch_warnings(record=True) as recorded:
+                warnings.simplefilter("always")
+                _, metadata = load_image(series_dir)
+            assert not [w for w in recorded if "DICOM series" in str(w.message)]
+            assert metadata['series_id'] == "1.2.3.4.5.9"
+            assert metadata['photometric_interpretation'] == 'MONOCHROME2'
