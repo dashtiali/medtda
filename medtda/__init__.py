@@ -12,6 +12,7 @@ Supported Formats
 Main modules:
 - ph_computer: Persistent homology computation
 - vectorizers: Vectorization methods for persistence diagrams
+- spectral: BIG-Laplacian spectral features of images (beyond persistent homology)
 - utils: Helper functions
 
 Main classes:
@@ -41,6 +42,7 @@ from . import preprocessor
 from . import barcodeextractor
 from . import featureextractor
 from . import barcodevectorizer
+from . import spectral
 from . import plotting
 
 # Import main classes
@@ -74,6 +76,7 @@ __all__ = [
     'barcodeextractor',
     'featureextractor',
     'barcodevectorizer',
+    'spectral',
     'plotting',
     'Preprocessor',
     'BarcodeExtractor',

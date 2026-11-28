@@ -309,6 +309,16 @@ class BarcodeExtractor:
         >>> barcodes = extractor.execute('image.nii.gz', 'mask.nii.gz')
         >>> print(f"H1 has {len(barcodes['H1'])} features")
         """
+        barcodes, _, _ = self._execute_with_image(image, mask, label)
+        return barcodes
+
+    def _execute_with_image(
+        self,
+        image: Union[str, Path, np.ndarray],
+        mask: Optional[Union[str, Path, np.ndarray]] = None,
+        label: Optional[int] = _UNSET  # type: ignore[assignment]
+    ) -> Tuple[Dict[str, np.ndarray], np.ndarray, Dict]:
+        """Run ``execute`` and also return the preprocessed image and its metadata."""
         # Step 1: Preprocess image
         # Pass paths directly to preprocessor to preserve metadata (e.g., spacing)
         preprocessed_image, preprocess_metadata = self.preprocessor.preprocess(
@@ -344,4 +354,4 @@ class BarcodeExtractor:
                 # No features for this dimension
                 barcodes[dim_key] = np.empty((0, 2))
         
-        return barcodes
+        return barcodes, preprocessed_image, preprocess_metadata

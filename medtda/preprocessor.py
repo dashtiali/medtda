@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .loaders import load_image, load_mask, save_image
 from .utils import normalize_image, apply_mask, crop_to_roi, resample_image
+from .utils import extract_label_from_mask
 from .base import warn_once
 
 # Sentinel value to distinguish "not provided" from "None"
@@ -251,6 +252,9 @@ class Preprocessor:
               - 'cropped_shape': shape after cropping
               - 'roi_size': number of voxels in ROI
               - 'reduction_factor': ratio of cropped size to original size
+
+            - 'roi_mask': boolean ROI aligned with the preprocessed image
+              (None when no mask is given)
         """
         # Use instance label if not provided, otherwise use the provided value (even if None)
         if label is _UNSET:
@@ -437,6 +441,11 @@ class Preprocessor:
             'final_shape': final_shape,
             'label': label,
             'crop_info': crop_info,  # None if cropping not performed
+            # Final binary ROI (None without a mask), aligned with the output image
+            'roi_mask': (
+                extract_label_from_mask(mask_array, label).astype(bool)
+                if mask_array is not None else None
+            ),
         }
         
         return image_array, metadata

@@ -12,6 +12,7 @@ from pathlib import Path
 from collections import OrderedDict
 
 from .barcodeextractor import BarcodeExtractor, _UNSET
+from . import spectral
 from . import vectorizers
 from .base import warn_once
 
@@ -47,6 +48,14 @@ _LEARNED_METHODS = {
 # Methods that combine all homology dimensions into one vector
 _MULTI_DIMENSION_METHODS = {
     'euler_characteristic_curve', 'EulerCharacteristicCurve',
+}
+
+# Default parameters of the BIG-Laplacian spectral features
+_SPECTRAL_DEFAULTS: Dict[str, Any] = {
+    'n_isovalues': 9,
+    'n_eigenvalues': 5,
+    'value_range': None,
+    'max_cells': None,
 }
 
 # Methods with a random component (accept a ``random_state`` parameter)
@@ -117,6 +126,11 @@ class FeatureExtractor:
         Random seed used by stochastic vectorization methods ('Atol',
         'AdaptiveTemplate' and the persistence codebook methods) when fitting. A 'random_state' set through
         set_vectorization_params() for a method takes precedence.
+    spectral_features : bool, default=False
+        If True, also compute BIG-Laplacian spectral features of the
+        preprocessed image within the ROI across isovalues (see
+        ``medtda.spectral.spectral_features`` and ``set_spectral_params()``).
+        Off by default because it is slower than persistent homology.
 
     Examples
     --------
@@ -145,7 +159,8 @@ class FeatureExtractor:
         max_dimension: int = -1,
         return_barcodes: bool = False,
         vectorization_method: Union[str, List[str]] = 'PersStats',
-        random_state: int = 1
+        random_state: int = 1,
+        spectral_features: bool = False
     ):
         """Initialize FeatureExtractor with parameters."""
         # Initialize BarcodeExtractor for PH computation
@@ -170,6 +185,8 @@ class FeatureExtractor:
         self._vectorization_methods: Dict[str, bool] = {}
         self._vectorization_params: Dict[str, Dict[str, Any]] = {}
         self._fitted_models: Dict[str, Dict[str, Any]] = {}
+        self.spectral_features = spectral_features
+        self._spectral_params: Dict[str, Any] = dict(_SPECTRAL_DEFAULTS)
         
         # Initialize vectorization methods
         if isinstance(vectorization_method, str):
@@ -264,6 +281,33 @@ class FeatureExtractor:
             Random seed used by 'Atol' and 'AdaptiveTemplate' when fitting.
         """
         self.random_state = random_state
+
+    def set_spectral_features(self, enabled: bool) -> None:
+        """Enable or disable BIG-Laplacian spectral features."""
+        self.spectral_features = enabled
+
+    def set_spectral_params(self, **params) -> None:
+        """
+        Update parameters for the BIG-Laplacian spectral features.
+
+        Parameters
+        ----------
+        **params
+            Any of ``n_isovalues`` (default 9), ``n_eigenvalues`` (default 5),
+            ``value_range`` (default None; set by ``fit()``) and ``max_cells``
+            (default None). See ``medtda.spectral.spectral_features``.
+        """
+        unknown = set(params) - set(_SPECTRAL_DEFAULTS)
+        if unknown:
+            raise ValueError(
+                f"Unknown spectral parameter(s) {sorted(unknown)}. "
+                f"Accepted: {sorted(_SPECTRAL_DEFAULTS)}"
+            )
+        self._spectral_params.update(params)
+
+    def get_spectral_params(self) -> Dict[str, Any]:
+        """Return the current BIG-Laplacian spectral parameters."""
+        return dict(self._spectral_params)
 
     # Vectorization method management
     def set_vectorization_method(self, method: str, **params) -> None:
@@ -381,7 +425,9 @@ class FeatureExtractor:
             'return_barcodes': self.return_barcodes,
             'random_state': self.random_state,
             'vectorization_methods': self.get_enabled_vectorization_methods(),
-            'vectorization_params': self._vectorization_params.copy()
+            'vectorization_params': self._vectorization_params.copy(),
+            'spectral_features': self.spectral_features,
+            'spectral_params': self.get_spectral_params(),
         }
     
     def fit_barcodes(
@@ -393,7 +439,8 @@ class FeatureExtractor:
 
         Computes dataset-wide filtration and persistence bounds across all
         provided barcode dictionaries and stores ``sample_range`` / ``im_range``
-        for any enabled grid-based vectorization methods.
+        for any enabled grid-based vectorization methods. The spectral
+        ``value_range`` needs the images and is only set by ``fit()``.
 
         Parameters
         ----------
@@ -531,7 +578,9 @@ class FeatureExtractor:
 
         Extracts barcodes for all provided images and sets shared
         ``sample_range`` / ``im_range`` parameters on enabled grid-based
-        vectorizers so feature columns are comparable across images.
+        vectorizers so feature columns are comparable across images. With
+        spectral features enabled, also sets their ``value_range`` to the
+        range of preprocessed values inside the ROIs.
 
         Parameters
         ----------
@@ -558,10 +607,23 @@ class FeatureExtractor:
             )
 
         barcodes_list = []
+        roi_min, roi_max = np.inf, -np.inf
         for idx, image in enumerate(images):
             mask = masks[idx] if masks is not None else None
             label = labels[idx] if labels is not None else _UNSET
-            barcodes_list.append(self.barcode_extractor.execute(image, mask, label))  # type: ignore[arg-type]
+            barcodes, preprocessed, metadata = self.barcode_extractor._execute_with_image(
+                image, mask, label  # type: ignore[arg-type]
+            )
+            barcodes_list.append(barcodes)
+            if self.spectral_features:
+                roi = metadata.get('roi_mask')
+                values = preprocessed if roi is None else preprocessed[roi]
+                if values.size:
+                    roi_min = min(roi_min, float(values.min()))
+                    roi_max = max(roi_max, float(values.max()))
+
+        if self.spectral_features and np.isfinite(roi_min):
+            self._spectral_params['value_range'] = [roi_min, roi_max]
 
         return self.fit_barcodes(barcodes_list)
 
@@ -664,6 +726,7 @@ class FeatureExtractor:
             Feature dictionary with keys following naming convention:
             - Dict-based methods (e.g., PersStats): '{method}_{dimension}_{feature_name}'
             - Array-based methods (e.g., BettiCurve): '{method}_{dimension}_f{index}'
+            - Spectral features (if enabled): 'big_laplacian_c{isovalue}_{feature}'
         barcodes : dict (optional)
             If return_barcodes=True, returns (features, barcodes) tuple.
             
@@ -677,10 +740,21 @@ class FeatureExtractor:
         >>> print(list(features.keys())[:5])  # First 5 feature names
         """
         # Step 1: Extract barcodes using BarcodeExtractor
-        barcodes = self.barcode_extractor.execute(image, mask, label)
+        barcodes, preprocessed, metadata = self.barcode_extractor._execute_with_image(
+            image, mask, label
+        )
         
         # Step 2: Vectorize barcodes for each enabled method
         features = self.vectorize_barcodes(barcodes)
+
+        # Step 3 (optional): spectral features of the preprocessed image
+        if self.spectral_features:
+            features.update(spectral.spectral_features(
+                preprocessed,
+                mask=metadata.get('roi_mask'),
+                filtration=self.barcode_extractor.filtration_type,
+                **self._spectral_params,
+            ))
         
         # Step 3: Return features (and optionally barcodes)
         if self.return_barcodes:
