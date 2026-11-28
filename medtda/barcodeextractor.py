@@ -6,12 +6,26 @@ barcodes from medical images without vectorization.
 """
 
 import numpy as np
-from typing import Union, Optional, List, Dict, Tuple
+from typing import Any, Union, Optional, List, Dict, Tuple
 from pathlib import Path
 
 from .preprocessor import Preprocessor, _UNSET
 from .loaders import load_image, load_mask
 from .ph_computer import compute_ph
+from .lbp import lbp_rips_barcodes
+
+_COMPLEX_TYPES = ('cubical', 'lbp_rips')
+
+# Default settings of the 'lbp_rips' barcodes (see medtda.lbp)
+_LBP_DEFAULTS: Dict[str, Any] = {
+    'run_lengths': (3, 4),
+    'starts': None,
+    'rule': 'standard',
+    'planes': ('xy', 'xz', 'yz'),
+    'max_edge_length': None,
+    'max_points': None,
+    'random_state': 1,
+}
 
 
 class BarcodeExtractor:
@@ -62,7 +76,15 @@ class BarcodeExtractor:
         - 'V': V-construction (pixels/voxels as 0-cells, 4-neighborhood in 2D)
     max_dimension : int, default=-1
         Maximum homology dimension to compute (computes H0, H1, ..., H_max_dimension).
-        If -1, automatically determined based on image dimensionality (uses ndim - 1).
+        If -1, automatically determined based on image dimensionality (uses ndim - 1);
+        for ``complex_type='lbp_rips'``, -1 means H0 and H1.
+    complex_type : {'cubical', 'lbp_rips'}, default='cubical'
+        How barcodes are computed:
+        - 'cubical': cubical persistent homology of the image intensities.
+        - 'lbp_rips': Vietoris-Rips persistent homology of uniform local binary
+          pattern landmark point clouds (see ``medtda.lbp``); settings via
+          ``set_lbp_params()``. Barcode keys are then '{landmark set}_H{d}'.
+          ``filtration_type`` and ``construction`` do not apply.
         
     Examples
     --------
@@ -94,7 +116,8 @@ class BarcodeExtractor:
         roi_padding: int = 1,
         filtration_type: str = 'sublevel',
         construction: str = 'T',
-        max_dimension: int = -1
+        max_dimension: int = -1,
+        complex_type: str = 'cubical'
     ):
         """Initialize BarcodeExtractor with parameters."""
         # Initialize preprocessor with preprocessing parameters
@@ -114,6 +137,8 @@ class BarcodeExtractor:
         self.filtration_type = filtration_type
         self.construction = construction
         self.max_dimension = max_dimension
+        self.complex_type = complex_type
+        self.lbp_params: Dict[str, Any] = dict(_LBP_DEFAULTS)
         
         # Validate parameters
         self._validate_parameters()
@@ -136,6 +161,45 @@ class BarcodeExtractor:
             raise ValueError(
                 f"max_dimension must be an integer. Got {type(self.max_dimension).__name__}."
             )
+
+        if self.complex_type not in _COMPLEX_TYPES:
+            raise ValueError(
+                f"complex_type must be one of {_COMPLEX_TYPES}. Got '{self.complex_type}'."
+            )
+
+    def set_complex_type(self, complex_type: str) -> None:
+        """
+        Set how barcodes are computed.
+
+        Parameters
+        ----------
+        complex_type : {'cubical', 'lbp_rips'}
+            Cubical PH of intensities or Rips PH of LBP landmark point clouds.
+        """
+        if complex_type not in _COMPLEX_TYPES:
+            raise ValueError(
+                f"complex_type must be one of {_COMPLEX_TYPES}. Got '{complex_type}'."
+            )
+        self.complex_type = complex_type
+
+    def set_lbp_params(self, **params) -> None:
+        """
+        Update settings of the 'lbp_rips' barcodes.
+
+        Parameters
+        ----------
+        **params
+            Any of ``run_lengths`` (default (3, 4)), ``starts`` (default all 8),
+            ``rule`` ('standard'), ``planes`` (('xy', 'xz', 'yz'), 3D only),
+            ``max_edge_length`` (None = full Rips complex), ``max_points``
+            (None) and ``random_state`` (1). See ``medtda.lbp``.
+        """
+        unknown = set(params) - set(_LBP_DEFAULTS)
+        if unknown:
+            raise ValueError(
+                f"Unknown LBP parameter(s) {sorted(unknown)}. Accepted: {sorted(_LBP_DEFAULTS)}"
+            )
+        self.lbp_params.update(params)
     
     def set_spacing(self, spacing: Optional[Tuple[float, ...]]) -> None:
         """
@@ -270,7 +334,9 @@ class BarcodeExtractor:
             'preprocessing': preprocessing_info,
             'filtration_type': self.filtration_type,
             'construction': self.construction,
-            'max_dimension': self.max_dimension
+            'max_dimension': self.max_dimension,
+            'complex_type': self.complex_type,
+            'lbp_params': dict(self.lbp_params),
         }
     
     def execute(
@@ -325,6 +391,15 @@ class BarcodeExtractor:
             image, mask, label
         )
         
+        if self.complex_type == 'lbp_rips':
+            barcodes = lbp_rips_barcodes(
+                preprocessed_image,
+                mask=preprocess_metadata.get('roi_mask'),
+                max_dimension=1 if self.max_dimension == -1 else self.max_dimension,
+                **self.lbp_params,
+            )
+            return barcodes, preprocessed_image, preprocess_metadata
+
         # Step 2: Determine maxdim for PH computation
         if self.max_dimension == -1:
             maxdim = preprocessed_image.ndim - 1

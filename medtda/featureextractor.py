@@ -50,6 +50,17 @@ _MULTI_DIMENSION_METHODS = {
     'euler_characteristic_curve', 'EulerCharacteristicCurve',
 }
 
+def _group_by_complex(barcodes: Dict[str, np.ndarray]) -> Dict[str, Dict[str, np.ndarray]]:
+    """Group barcode keys '{prefix}_H{d}' (or 'H{d}') into per-complex 'H{d}' dicts."""
+    groups: Dict[str, Dict[str, np.ndarray]] = {}
+    for key, bars in barcodes.items():
+        prefix, _, dim_key = key.rpartition('_')
+        if not (dim_key[:1] == 'H' and dim_key[1:].isdigit()):
+            prefix, dim_key = '', key
+        groups.setdefault(prefix, {})[dim_key] = bars
+    return groups
+
+
 # Default parameters of the BIG-Laplacian spectral features
 _SPECTRAL_DEFAULTS: Dict[str, Any] = {
     'n_isovalues': 9,
@@ -126,6 +137,11 @@ class FeatureExtractor:
         Random seed used by stochastic vectorization methods ('Atol',
         'AdaptiveTemplate' and the persistence codebook methods) when fitting. A 'random_state' set through
         set_vectorization_params() for a method takes precedence.
+    complex_type : {'cubical', 'lbp_rips'}, default='cubical'
+        'cubical' computes cubical PH of the image intensities; 'lbp_rips'
+        computes Vietoris-Rips PH of uniform-LBP landmark point clouds (see
+        ``BarcodeExtractor`` and ``set_lbp_params()``). With 'lbp_rips',
+        feature names contain the landmark set, e.g. 'PersStats_k3r0_H1_mean'.
     spectral_features : bool, default=False
         If True, also compute BIG-Laplacian spectral features of the
         preprocessed image within the ROI across isovalues (see
@@ -160,7 +176,8 @@ class FeatureExtractor:
         return_barcodes: bool = False,
         vectorization_method: Union[str, List[str]] = 'PersStats',
         random_state: int = 1,
-        spectral_features: bool = False
+        spectral_features: bool = False,
+        complex_type: str = 'cubical'
     ):
         """Initialize FeatureExtractor with parameters."""
         # Initialize BarcodeExtractor for PH computation
@@ -176,7 +193,8 @@ class FeatureExtractor:
             roi_padding=roi_padding,
             filtration_type=filtration_type,
             construction=construction,
-            max_dimension=max_dimension
+            max_dimension=max_dimension,
+            complex_type=complex_type
         )
         
         # Store vectorization parameters
@@ -259,6 +277,14 @@ class FeatureExtractor:
     def set_max_dimension(self, max_dimension: int) -> None:
         """Set maximum homology dimension to compute."""
         self.barcode_extractor.set_max_dimension(max_dimension)
+
+    def set_complex_type(self, complex_type: str) -> None:
+        """Set how barcodes are computed ('cubical' or 'lbp_rips')."""
+        self.barcode_extractor.set_complex_type(complex_type)
+
+    def set_lbp_params(self, **params) -> None:
+        """Update settings of the 'lbp_rips' barcodes (see BarcodeExtractor.set_lbp_params)."""
+        self.barcode_extractor.set_lbp_params(**params)
     
     def set_return_barcodes(self, return_barcodes: bool) -> None:
         """
@@ -653,17 +679,26 @@ class FeatureExtractor:
             fitted_by_dim = self._fitted_models.get(method_name, {})
 
             if method_name in _MULTI_DIMENSION_METHODS:
-                # One vector from all dimensions; feature names have no dimension key
-                if self.barcode_extractor.max_dimension != -1:
+                # One vector from all dimensions of each complex; feature names
+                # have no dimension key ('{method}_f{i}', or
+                # '{method}_{landmark set}_f{i}' for LBP point clouds)
+                if self.barcode_extractor.complex_type == 'lbp_rips':
+                    warn_once(
+                        f"{method_name}: Rips barcodes include only dimensions up to "
+                        "max_dimension, so the curve is a truncated Euler characteristic."
+                    )
+                elif self.barcode_extractor.max_dimension != -1:
                     warn_once(
                         f"{method_name}: max_dimension is set to "
                         f"{self.barcode_extractor.max_dimension}, so the curve may "
                         "miss higher homology dimensions and differ from the Euler "
                         "characteristic. Use max_dimension=-1 to compute all dimensions."
                     )
-                feature_vector = method_func(barcodes, **method_params)
-                for i, feat_value in enumerate(feature_vector):
-                    features[f"{method_name}_f{i}"] = feat_value
+                for prefix, group in _group_by_complex(barcodes).items():
+                    feature_vector = method_func(group, **method_params)
+                    name = f"{method_name}_{prefix}" if prefix else method_name
+                    for i, feat_value in enumerate(feature_vector):
+                        features[f"{name}_f{i}"] = feat_value
                 continue
 
             for dim_key, barcode in barcodes.items():

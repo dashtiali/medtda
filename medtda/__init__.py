@@ -13,6 +13,7 @@ Main modules:
 - ph_computer: Persistent homology computation
 - vectorizers: Vectorization methods for persistence diagrams
 - spectral: BIG-Laplacian spectral features of images (beyond persistent homology)
+- lbp: Rips persistent homology of uniform-LBP landmark point clouds
 - utils: Helper functions
 
 Main classes:
@@ -43,6 +44,7 @@ from . import barcodeextractor
 from . import featureextractor
 from . import barcodevectorizer
 from . import spectral
+from . import lbp
 from . import plotting
 
 # Import main classes
@@ -77,6 +79,7 @@ __all__ = [
     'featureextractor',
     'barcodevectorizer',
     'spectral',
+    'lbp',
     'plotting',
     'Preprocessor',
     'BarcodeExtractor',
