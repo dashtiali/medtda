@@ -7,12 +7,13 @@ TDA features from medical images.
 
 import pickle
 import numpy as np
-from typing import Union, Optional, List, Dict, Tuple, Any, Callable, Sequence
+from typing import Union, Optional, List, Dict, Tuple, Any, Callable, Mapping, Sequence
 from pathlib import Path
 from collections import OrderedDict
 
 from .barcodeextractor import BarcodeExtractor, _UNSET
 from . import spectral
+from .channels import CHANNEL_MODES, channel_sources
 from . import vectorizers
 from .base import warn_once
 
@@ -49,6 +50,17 @@ _LEARNED_METHODS = {
 _MULTI_DIMENSION_METHODS = {
     'euler_characteristic_curve', 'EulerCharacteristicCurve',
 }
+
+def _roi_value_range(channel_images: Sequence[Tuple[str, np.ndarray, Dict]]) -> Tuple[float, float]:
+    """Min and max of the preprocessed values inside the ROIs of all channels."""
+    lo, hi = np.inf, -np.inf
+    for _, preprocessed, metadata in channel_images:
+        roi = metadata.get('roi_mask')
+        values = preprocessed if roi is None else preprocessed[roi]
+        if values.size:
+            lo, hi = min(lo, float(values.min())), max(hi, float(values.max()))
+    return lo, hi
+
 
 def _group_by_complex(barcodes: Dict[str, np.ndarray]) -> Dict[str, Dict[str, np.ndarray]]:
     """Group barcode keys '{prefix}_H{d}' (or 'H{d}') into per-complex 'H{d}' dicts."""
@@ -142,6 +154,16 @@ class FeatureExtractor:
         computes Vietoris-Rips PH of uniform-LBP landmark point clouds (see
         ``BarcodeExtractor`` and ``set_lbp_params()``). With 'lbp_rips',
         feature names contain the landmark set, e.g. 'PersStats_k3r0_H1_mean'.
+    channel_mode : {None, 'rgb', 'hed'}, default=None
+        Split 2D colour images into channels ('rgb': R, G, B; 'hed':
+        haematoxylin, eosin and DAB stains by colour deconvolution) and
+        process each channel separately. Multi-sequence images (e.g. MRI
+        T1/T2/FLAIR) are instead passed to ``execute`` as a mapping of channel
+        name to image. Feature names then include the channel, e.g.
+        'PersStats_H_H0_mean'. Dataset-level ranges are shared across channels,
+        so ``normalize=True`` is recommended.
+    channel_names : sequence of str, optional
+        Subset of channels to use, e.g. ['H', 'E'].
     spectral_features : bool, default=False
         If True, also compute BIG-Laplacian spectral features of the
         preprocessed image within the ROI across isovalues (see
@@ -177,7 +199,9 @@ class FeatureExtractor:
         vectorization_method: Union[str, List[str]] = 'PersStats',
         random_state: int = 1,
         spectral_features: bool = False,
-        complex_type: str = 'cubical'
+        complex_type: str = 'cubical',
+        channel_mode: Optional[str] = None,
+        channel_names: Optional[Sequence[str]] = None
     ):
         """Initialize FeatureExtractor with parameters."""
         # Initialize BarcodeExtractor for PH computation
@@ -205,6 +229,7 @@ class FeatureExtractor:
         self._fitted_models: Dict[str, Dict[str, Any]] = {}
         self.spectral_features = spectral_features
         self._spectral_params: Dict[str, Any] = dict(_SPECTRAL_DEFAULTS)
+        self.set_channels(channel_mode, channel_names)
         
         # Initialize vectorization methods
         if isinstance(vectorization_method, str):
@@ -307,6 +332,31 @@ class FeatureExtractor:
             Random seed used by 'Atol' and 'AdaptiveTemplate' when fitting.
         """
         self.random_state = random_state
+
+    def set_channels(
+        self,
+        channel_mode: Optional[str] = None,
+        channel_names: Optional[Sequence[str]] = None,
+    ) -> None:
+        """
+        Set how colour or multi-channel images are split into channels.
+
+        Parameters
+        ----------
+        channel_mode : {None, 'rgb', 'hed'}, default=None
+            None keeps single-channel processing (colour files are converted
+            to grey). 'rgb' or 'hed' (haematoxylin/eosin/DAB colour
+            deconvolution) split a 2D colour image into channels.
+        channel_names : sequence of str, optional
+            Subset of channels to use (e.g. ['H', 'E'], or names of a mapping
+            of channel images passed to ``execute``).
+        """
+        if channel_mode is not None and channel_mode not in CHANNEL_MODES:
+            raise ValueError(
+                f"channel_mode must be None or one of {CHANNEL_MODES}, got {channel_mode!r}."
+            )
+        self.channel_mode = channel_mode
+        self.channel_names = None if channel_names is None else list(channel_names)
 
     def set_spectral_features(self, enabled: bool) -> None:
         """Enable or disable BIG-Laplacian spectral features."""
@@ -452,6 +502,8 @@ class FeatureExtractor:
             'random_state': self.random_state,
             'vectorization_methods': self.get_enabled_vectorization_methods(),
             'vectorization_params': self._vectorization_params.copy(),
+            'channel_mode': self.channel_mode,
+            'channel_names': self.channel_names,
             'spectral_features': self.spectral_features,
             'spectral_params': self.get_spectral_params(),
         }
@@ -637,16 +689,11 @@ class FeatureExtractor:
         for idx, image in enumerate(images):
             mask = masks[idx] if masks is not None else None
             label = labels[idx] if labels is not None else _UNSET
-            barcodes, preprocessed, metadata = self.barcode_extractor._execute_with_image(
-                image, mask, label  # type: ignore[arg-type]
-            )
+            barcodes, channel_images = self._extract(image, mask, label)  # type: ignore[arg-type]
             barcodes_list.append(barcodes)
             if self.spectral_features:
-                roi = metadata.get('roi_mask')
-                values = preprocessed if roi is None else preprocessed[roi]
-                if values.size:
-                    roi_min = min(roi_min, float(values.min()))
-                    roi_max = max(roi_max, float(values.max()))
+                lo, hi = _roi_value_range(channel_images)
+                roi_min, roi_max = min(roi_min, lo), max(roi_max, hi)
 
         if self.spectral_features and np.isfinite(roi_min):
             self._spectral_params['value_range'] = [roi_min, roi_max]
@@ -731,9 +778,92 @@ class FeatureExtractor:
 
         return features
 
+    def _extract(
+        self,
+        image: Union[str, Path, np.ndarray, Mapping[str, Union[str, Path, np.ndarray]]],
+        mask: Optional[Union[str, Path, np.ndarray]] = None,
+        label: Optional[int] = _UNSET  # type: ignore[assignment]
+    ) -> Tuple[Dict[str, np.ndarray], List[Tuple[str, np.ndarray, Dict]]]:
+        """
+        Preprocess each channel and compute its barcodes.
+
+        Returns the merged barcodes (keys prefixed with the channel name for
+        multi-channel input, e.g. 'H_H0') and a list of
+        (channel name, preprocessed image, preprocessing metadata).
+        """
+        sources = channel_sources(image, self.channel_mode, self.channel_names)
+        barcodes: Dict[str, np.ndarray] = {}
+        channel_images: List[Tuple[str, np.ndarray, Dict]] = []
+        for name, source in sources.items():
+            bars, preprocessed, metadata = self.barcode_extractor._execute_with_image(
+                source, mask, label
+            )
+            for key, value in bars.items():
+                barcodes[f"{name}_{key}" if name else key] = value
+            channel_images.append((name, preprocessed, metadata))
+        return barcodes, channel_images
+
+    def _preprocess_channels(
+        self,
+        image: Union[str, Path, np.ndarray, Mapping[str, Union[str, Path, np.ndarray]]],
+        mask: Optional[Union[str, Path, np.ndarray]] = None,
+        label: Optional[int] = _UNSET  # type: ignore[assignment]
+    ) -> List[Tuple[str, np.ndarray, Dict]]:
+        """Preprocess each channel without computing barcodes."""
+        preprocessor = self.barcode_extractor.preprocessor
+        out: List[Tuple[str, np.ndarray, Dict]] = []
+        for name, source in channel_sources(image, self.channel_mode, self.channel_names).items():
+            preprocessed, metadata = preprocessor.preprocess(source, mask, label)
+            out.append((name, preprocessed, metadata))
+        return out
+
+    def extract_barcodes(
+        self,
+        image: Union[str, Path, np.ndarray, Mapping[str, Union[str, Path, np.ndarray]]],
+        mask: Optional[Union[str, Path, np.ndarray]] = None,
+        label: Optional[int] = _UNSET  # type: ignore[assignment]
+    ) -> Dict[str, np.ndarray]:
+        """
+        Compute barcodes with this extractor's preprocessing and channel settings.
+
+        Parameters
+        ----------
+        image : str, Path, numpy.ndarray or mapping
+            Input image, or a mapping of channel name to image for
+            multi-sequence data (e.g. ``{'T1': path, 'T2': path}``).
+        mask : str, Path, numpy.ndarray, or None, default=None
+            Optional mask, shared by all channels.
+        label : int or None, optional
+            Label value to extract from mask. If None, uses instance default.
+
+        Returns
+        -------
+        dict
+            Barcodes; for multi-channel input the keys start with the channel
+            name, e.g. ``'H_H0'`` or ``'T1_H1'``.
+        """
+        return self._extract(image, mask, label)[0]
+
+    def spectral_features_from(
+        self, channel_images: Sequence[Tuple[str, np.ndarray, Dict]]
+    ) -> Dict[str, float]:
+        """Spectral features of preprocessed channel images (names include the channel)."""
+        features: Dict[str, float] = OrderedDict()
+        for name, preprocessed, metadata in channel_images:
+            feats = spectral.spectral_features(
+                preprocessed,
+                mask=metadata.get('roi_mask'),
+                filtration=self.barcode_extractor.filtration_type,
+                **self._spectral_params,
+            )
+            prefix = 'big_laplacian_'
+            for key, value in feats.items():
+                features[key.replace(prefix, f"{prefix}{name}_", 1) if name else key] = value
+        return features
+
     def execute(
         self,
-        image: Union[str, Path, np.ndarray],
+        image: Union[str, Path, np.ndarray, Mapping[str, Union[str, Path, np.ndarray]]],
         mask: Optional[Union[str, Path, np.ndarray]] = None,
         label: Optional[int] = _UNSET  # type: ignore[assignment]
     ) -> Union[Dict[str, Any], Tuple[Dict[str, Any], Dict[str, np.ndarray]]]:
@@ -774,23 +904,16 @@ class FeatureExtractor:
         >>> features = extractor.execute('image.nii.gz')
         >>> print(list(features.keys())[:5])  # First 5 feature names
         """
-        # Step 1: Extract barcodes using BarcodeExtractor
-        barcodes, preprocessed, metadata = self.barcode_extractor._execute_with_image(
-            image, mask, label
-        )
-        
+        # Step 1: Extract barcodes (per channel for multi-channel input)
+        barcodes, channel_images = self._extract(image, mask, label)
+
         # Step 2: Vectorize barcodes for each enabled method
         features = self.vectorize_barcodes(barcodes)
 
-        # Step 3 (optional): spectral features of the preprocessed image
+        # Step 3 (optional): spectral features of the preprocessed image(s)
         if self.spectral_features:
-            features.update(spectral.spectral_features(
-                preprocessed,
-                mask=metadata.get('roi_mask'),
-                filtration=self.barcode_extractor.filtration_type,
-                **self._spectral_params,
-            ))
-        
+            features.update(self.spectral_features_from(channel_images))
+
         # Step 3: Return features (and optionally barcodes)
         if self.return_barcodes:
             return features, barcodes

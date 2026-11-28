@@ -26,7 +26,7 @@ except ImportError:
     PIL_AVAILABLE = False
 
 
-def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
+def load_image(path: Union[str, Path], as_gray: bool = True) -> Tuple[np.ndarray, dict]:
     """
     Load image from file (auto-detects format).
     
@@ -39,6 +39,10 @@ def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
     ----------
     path : str or Path
         Path to the image file.
+    as_gray : bool, default=True
+        For 2D colour images, average the RGB channels into one grey channel.
+        If False, colour images are returned as (height, width, 3) RGB arrays
+        (an alpha channel is dropped). Other images are unaffected.
         
     Returns
     -------
@@ -81,7 +85,7 @@ def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
     
     # 2D formats
     if suffix in ['.png', '.jpg', '.jpeg', '.tiff', '.tif', '.bmp', '.pgm']:
-        return _load_2d_image(path)
+        return _load_2d_image(path, as_gray=as_gray)
     
     # 3D/4D and DICOM formats
     elif suffix in ['.nii', '.nii.gz', '.nrrd', '.mha', '.mhd', '.dcm', '.dicom']:
@@ -95,7 +99,7 @@ def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]:
         )
 
 
-def _load_2d_image(path: Path) -> Tuple[np.ndarray, dict]:
+def _load_2d_image(path: Path, as_gray: bool = True) -> Tuple[np.ndarray, dict]:
     """Load 2D image using PIL/Pillow."""
     if not PIL_AVAILABLE:
         raise ImportError(
@@ -107,12 +111,12 @@ def _load_2d_image(path: Path) -> Tuple[np.ndarray, dict]:
         img = Image.open(path)
         image_array = np.array(img)
         
-        # Convert to grayscale if RGB
+        # Convert to grayscale if RGB (or keep RGB, dropping alpha)
         if image_array.ndim == 3:
-            if image_array.shape[2] == 3:  # RGB
+            if image_array.shape[2] == 4:  # RGBA
+                image_array = image_array[:, :, :3]
+            if image_array.shape[2] == 3 and as_gray:
                 image_array = np.mean(image_array, axis=2)
-            elif image_array.shape[2] == 4:  # RGBA
-                image_array = np.mean(image_array[:, :, :3], axis=2)
         
         # Ensure float type
         image_array = image_array.astype(np.float64)

@@ -14,6 +14,7 @@ Main modules:
 - vectorizers: Vectorization methods for persistence diagrams
 - spectral: BIG-Laplacian spectral features of images (beyond persistent homology)
 - lbp: Rips persistent homology of uniform-LBP landmark point clouds
+- channels: Colour (RGB, H&E stain) and multi-channel image support
 - utils: Helper functions
 
 Main classes:
@@ -45,6 +46,7 @@ from . import featureextractor
 from . import barcodevectorizer
 from . import spectral
 from . import lbp
+from . import channels
 from . import plotting
 
 # Import main classes
@@ -80,6 +82,7 @@ __all__ = [
     'barcodevectorizer',
     'spectral',
     'lbp',
+    'channels',
     'plotting',
     'Preprocessor',
     'BarcodeExtractor',
