@@ -16,6 +16,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
+import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
@@ -26,9 +27,10 @@ from .featureextractor import (
     _IM_RANGE_METHODS,
     _LEARNED_METHODS,
     _SPECTRAL_DEFAULTS,
+    _roi_value_range,
 )
 from .vectorizers import VECTORIZATION_METHODS
-from . import spectral
+from .channels import CHANNEL_MODES
 from .__version__ import __version__
 
 
@@ -79,6 +81,12 @@ Examples:
   #     method_params:
   #       persistence_curve: {curve: normalized_life, sigma: 0.05}
   #       topological_vector: {threshold: 20}
+
+  # Colour histology: per-stain features (haematoxylin and eosin)
+  medtda cases.csv --output-dir ./results --channel-mode hed --channel-names H E --normalize
+
+  # Multi-sequence MRI: CSV columns T1, T2, FLAIR hold one image path each
+  medtda cases.csv --output-dir ./results --channel-columns T1 T2 FLAIR --normalize
 
   # Rips PH of uniform-LBP landmark point clouds instead of cubical PH. Config:
   #   lbp: {run_lengths: [3, 4], rule: standard, max_edge_length: 45}
@@ -205,6 +213,36 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         help='Padding around ROI bounding box in pixels (default: 1)'
     )
     
+    preproc_group.add_argument(
+        '--channel-mode',
+        type=str,
+        choices=list(CHANNEL_MODES),
+        default=None,
+        help="Split 2D colour images into channels processed separately: 'rgb' "
+             "(R, G, B) or 'hed' (haematoxylin, eosin, DAB colour deconvolution, "
+             "for H&E histology). Default: convert colour images to grey."
+    )
+
+    preproc_group.add_argument(
+        '--channel-names',
+        type=str,
+        nargs='+',
+        default=None,
+        metavar='NAME',
+        help='Subset of channels to use, e.g. --channel-names H E'
+    )
+
+    preproc_group.add_argument(
+        '--channel-columns',
+        type=str,
+        nargs='+',
+        default=None,
+        metavar='COLUMN',
+        help='Batch mode, multi-sequence images (e.g. MRI): CSV columns holding '
+             'one image path per channel; the column names become channel names '
+             '(e.g. --channel-columns T1 T2 FLAIR). Replaces image_path.'
+    )
+
     # Persistent Homology arguments
     ph_group = parser.add_argument_group('persistent homology options')
     
@@ -478,6 +516,14 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
         # Only override if still at default
         args.complex_type = ph_config.get('complex_type', 'cubical')
 
+    channels_config = config.get('channels', {}) or {}
+    if getattr(args, 'channel_mode', None) is None and channels_config.get('mode'):
+        args.channel_mode = channels_config['mode']
+    if getattr(args, 'channel_names', None) is None and channels_config.get('names'):
+        args.channel_names = list(channels_config['names'])
+    if getattr(args, 'channel_columns', None) is None and channels_config.get('columns'):
+        args.channel_columns = list(channels_config['columns'])
+
     if getattr(args, 'lbp_params', None) is None and config.get('lbp'):
         # Config-only settings; validated in validate_args()
         args.lbp_params = config['lbp']
@@ -678,6 +724,16 @@ def validate_args(args: argparse.Namespace) -> None:
     # Validate per-method vectorization parameters from the config file
     _validate_method_params(getattr(args, 'method_params', None), args.methods)
 
+    # Validate channel settings
+    channel_mode = getattr(args, 'channel_mode', None)
+    if channel_mode is not None and channel_mode not in CHANNEL_MODES:
+        raise ValueError(f"channel mode must be one of {CHANNEL_MODES}, got {channel_mode!r}")
+    if getattr(args, 'channel_columns', None) is not None:
+        if not is_batch_mode:
+            raise ValueError("--channel-columns is only valid in batch mode (CSV input)")
+        if channel_mode is not None:
+            raise ValueError("--channel-columns cannot be combined with --channel-mode")
+
     # Validate the LBP section of the config file
     lbp_params = getattr(args, 'lbp_params', None)
     if lbp_params is not None:
@@ -779,6 +835,11 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
             'complex_type': getattr(args, 'complex_type', 'cubical'),
         },
         'lbp': _yaml_safe(getattr(args, 'lbp_params', None)),
+        'channels': {
+            'mode': getattr(args, 'channel_mode', None),
+            'names': getattr(args, 'channel_names', None),
+            'columns': getattr(args, 'channel_columns', None),
+        },
         'vectorization': {
             'methods': args.methods,
             'save_barcodes': args.save_barcodes,
@@ -841,6 +902,8 @@ def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
         random_state=getattr(args, 'random_state', 1),
         spectral_features=bool(getattr(args, 'spectral', False)),
         complex_type=getattr(args, 'complex_type', 'cubical'),
+        channel_mode=getattr(args, 'channel_mode', None),
+        channel_names=getattr(args, 'channel_names', None),
     )
     lbp_params = getattr(args, 'lbp_params', None)
     if lbp_params:
@@ -1048,7 +1111,8 @@ def process_batch(args: argparse.Namespace) -> int:
             raise ValueError(f"Failed to read CSV file: {e}")
         
         # Validate required columns
-        required_cols = ['id', 'image_path']
+        channel_columns = getattr(args, 'channel_columns', None)
+        required_cols = ['id'] + (list(channel_columns) if channel_columns else ['image_path'])
         missing_cols = [col for col in required_cols if col not in cases_df.columns]
         if missing_cols:
             raise ValueError(
@@ -1314,16 +1378,15 @@ def _extract_barcodes_case(
     """Extract raw barcodes for a single case (used for two-pass batch fitting)."""
     try:
         extractor = _build_extractor(args)
-        barcodes, preprocessed, metadata = extractor.barcode_extractor._execute_with_image(
-            image=image_path,
-            mask=mask_path if mask_path and pd.notna(mask_path) else None,
+        barcodes, channel_images = extractor._extract(
+            image_path,
+            mask_path if mask_path and pd.notna(mask_path) else None,
         )
         result: Dict[str, Any] = {'id': case_id, 'status': 'success', 'barcodes': barcodes}
         if getattr(args, 'spectral', False):
-            roi = metadata.get('roi_mask')
-            values = preprocessed if roi is None else preprocessed[roi]
-            if values.size:
-                result['roi_range'] = (float(values.min()), float(values.max()))
+            lo, hi = _roi_value_range(channel_images)
+            if np.isfinite(lo):
+                result['roi_range'] = (lo, hi)
         return result
     except Exception as e:
         error_msg = traceback.format_exc() if args.verbose else str(e)
@@ -1344,15 +1407,10 @@ def _spectral_case(
     """Compute spectral features for a single case (second batch pass)."""
     try:
         extractor = _build_extractor(args)
-        preprocessed, metadata = extractor.barcode_extractor.preprocessor.preprocess(
+        channel_images = extractor._preprocess_channels(
             image_path, mask_path if mask_path and pd.notna(mask_path) else None
         )
-        features = spectral.spectral_features(
-            preprocessed,
-            mask=metadata.get('roi_mask'),
-            filtration=args.filtration,
-            **extractor.get_spectral_params(),
-        )
+        features = extractor.spectral_features_from(channel_images)
         return {'id': case_id, 'status': 'success', 'spectral': features}
     except Exception as e:
         error_msg = traceback.format_exc() if args.verbose else str(e)
@@ -1381,7 +1439,7 @@ def _extract_batch_barcodes(
     if n_workers == 1:
         for _, row in cases_df.iterrows():
             res = worker(
-                row['id'], row['image_path'], row.get('mask_path', None), args
+                row['id'], _row_image(row, args), row.get('mask_path', None), args
             )
             results.append(res)
             pbar.update(1)
@@ -1392,7 +1450,7 @@ def _extract_batch_barcodes(
             future_to_case = {
                 executor.submit(
                     worker,
-                    row['id'], row['image_path'], row.get('mask_path', None), args
+                    row['id'], _row_image(row, args), row.get('mask_path', None), args
                 ): row['id']
                 for _, row in cases_df.iterrows()
             }
@@ -1456,6 +1514,14 @@ def _vectorize_batch_results(
     return results
 
 
+def _row_image(row: Any, args: argparse.Namespace) -> Any:
+    """Image input of a CSV row: a path, or {column: path} for --channel-columns."""
+    columns = getattr(args, 'channel_columns', None)
+    if columns:
+        return {col: row[col] for col in columns}
+    return row['image_path']
+
+
 def _merge_spectral_results(
     results: List[Dict[str, Any]],
     spectral_results: List[Dict[str, Any]],
@@ -1506,7 +1572,7 @@ def _process_batch_sequential(
     
     for _, row in cases_df.iterrows():
         case_id = row['id']
-        image_path = row['image_path']
+        image_path = _row_image(row, args)
         mask_path = row.get('mask_path', None)
         
         result = _process_single_case(case_id, image_path, mask_path, args)
@@ -1559,7 +1625,7 @@ def _process_batch_parallel(
         future_to_case = {}
         for _, row in cases_df.iterrows():
             case_id = row['id']
-            image_path = row['image_path']
+            image_path = _row_image(row, args)
             mask_path = row.get('mask_path', None)
             
             future = executor.submit(

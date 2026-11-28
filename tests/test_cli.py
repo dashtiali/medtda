@@ -896,6 +896,77 @@ class TestIntegration:
         assert 'persistence_stats_k4r0_H1_count' in df.columns
         assert 'persistence_stats_k4r1_H0_count' in df.columns
 
+    def test_batch_channel_mode_hed(self, temp_dir):
+        """Test --channel-mode hed on RGB images with a fitted range."""
+        from PIL import Image
+
+        rng = np.random.default_rng(12)
+        rows = []
+        for idx in range(3):
+            path = temp_dir / f"he_{idx}.png"
+            Image.fromarray(rng.integers(0, 256, (20, 20, 3), dtype=np.uint8)).save(path)
+            rows.append({'id': f'c{idx}', 'image_path': str(path)})
+        csv_path = temp_dir / "he.csv"
+        pd.DataFrame(rows).to_csv(csv_path, index=False)
+
+        out_dir = temp_dir / "he_out"
+        with patch('sys.argv', [
+            'medtda', str(csv_path), '--output-dir', str(out_dir),
+            '--channel-mode', 'hed', '--channel-names', 'H', 'E',
+            '--methods', 'persistence_stats', 'betti_curve', '--normalize', '--quiet',
+        ]):
+            assert main() == 0
+
+        df = pd.read_csv(out_dir / "batch_features.csv")
+        assert (df['status'] == 'success').all()
+        assert 'persistence_stats_H_H0_count' in df.columns
+        assert 'betti_curve_E_H1_f0' in df.columns
+        assert not any(c.startswith('persistence_stats_D_') for c in df.columns)
+        saved = load_config(str(out_dir / "batch_config.yaml"))
+        assert saved['channels'] == {'mode': 'hed', 'names': ['H', 'E'], 'columns': None}
+
+    def test_batch_channel_columns_multi_sequence(self, temp_dir):
+        """Test --channel-columns with one image path column per sequence."""
+        from PIL import Image
+
+        rng = np.random.default_rng(13)
+        rows = []
+        for idx in range(2):
+            row = {'id': f'p{idx}'}
+            for seq in ('T1', 'T2'):
+                path = temp_dir / f"{seq}_{idx}.png"
+                Image.fromarray(rng.integers(0, 255, (16, 16), dtype=np.uint8)).save(path)
+                row[seq] = str(path)
+            rows.append(row)
+        csv_path = temp_dir / "mri.csv"
+        pd.DataFrame(rows).to_csv(csv_path, index=False)
+
+        out_dir = temp_dir / "mri_out"
+        with patch('sys.argv', [
+            'medtda', str(csv_path), '--output-dir', str(out_dir),
+            '--channel-columns', 'T1', 'T2', '--spectral', '--quiet',
+        ]):
+            assert main() == 0
+        df = pd.read_csv(out_dir / "batch_features.csv")
+        assert (df['status'] == 'success').all()
+        assert 'persistence_stats_T2_H1_count' in df.columns
+        assert 'big_laplacian_T1_c0_betti0' in df.columns
+
+    def test_channel_options_validation(self, sample_image_file, sample_csv_file, temp_dir):
+        """Test invalid channel option combinations."""
+        parser = create_parser()
+        args = parser.parse_args([
+            str(sample_image_file), '--output-dir', str(temp_dir), '--channel-columns', 'T1',
+        ])
+        with pytest.raises(ValueError, match="only valid in batch mode"):
+            validate_args(args)
+        args = parser.parse_args([
+            str(sample_csv_file), '--output-dir', str(temp_dir),
+            '--channel-columns', 'T1', '--channel-mode', 'rgb',
+        ])
+        with pytest.raises(ValueError, match="cannot be combined"):
+            validate_args(args)
+
     def test_lbp_config_validation(self, sample_image_file, temp_dir):
         """Test unknown keys in the lbp config section."""
         parser = create_parser()
