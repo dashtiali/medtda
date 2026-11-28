@@ -24,8 +24,10 @@ from .featureextractor import (
     _SAMPLE_RANGE_METHODS,
     _IM_RANGE_METHODS,
     _LEARNED_METHODS,
+    _SPECTRAL_DEFAULTS,
 )
 from .vectorizers import VECTORIZATION_METHODS
+from . import spectral
 from .__version__ import __version__
 
 
@@ -76,6 +78,10 @@ Examples:
   #     method_params:
   #       persistence_curve: {curve: normalized_life, sigma: 0.05}
   #       topological_vector: {threshold: 20}
+
+  # BIG-Laplacian spectral features (opt-in; slower than PH). Settings in config:
+  #   spectral: {enabled: true, n_isovalues: 9, n_eigenvalues: 5, max_cells: null}
+  medtda cases.csv --output-dir ./results --spectral --fit-split train
 
   # Advanced preprocessing
   medtda image.nii.gz --output-dir ./results \\
@@ -301,6 +307,14 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
              '(default: 1)'
     )
 
+    vec_group.add_argument(
+        '--spectral',
+        action='store_true',
+        help='Also compute BIG-Laplacian spectral features of the ROI across '
+             'isovalues (beyond persistent homology; slower). Settings go in '
+             "the config file's 'spectral' section."
+    )
+
     # Parallelization options
     parallel_group = parser.add_argument_group('parallelization options')
     
@@ -478,6 +492,15 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
         if rs is not None:
             args.random_state = int(rs)
 
+    spectral_config = config.get('spectral', {}) or {}
+    if not getattr(args, 'spectral', False) and spectral_config.get('enabled', False):
+        args.spectral = True
+    if getattr(args, 'spectral_params', None) is None:
+        # Config-only settings; validated in validate_args()
+        args.spectral_params = {
+            k: v for k, v in spectral_config.items() if k != 'enabled'
+        } or None
+
     if getattr(args, 'method_params', None) is None and 'method_params' in vectorization:
         # Config-only option (no CLI flag); validated in validate_args()
         args.method_params = vectorization['method_params']
@@ -631,6 +654,18 @@ def validate_args(args: argparse.Namespace) -> None:
     # Validate per-method vectorization parameters from the config file
     _validate_method_params(getattr(args, 'method_params', None), args.methods)
 
+    # Validate the spectral section of the config file
+    spectral_params = getattr(args, 'spectral_params', None)
+    if spectral_params is not None:
+        if not isinstance(spectral_params, dict):
+            raise ValueError("'spectral' in the config file must be a mapping")
+        unknown = set(spectral_params) - set(_SPECTRAL_DEFAULTS)
+        if unknown:
+            raise ValueError(
+                f"Unknown key(s) {sorted(unknown)} in the 'spectral' config section. "
+                f"Accepted: enabled, {', '.join(sorted(_SPECTRAL_DEFAULTS))}"
+            )
+
     # Validate verbosity flags
     if args.verbose and args.quiet:
         raise ValueError("Cannot use both --verbose and --quiet flags")
@@ -722,6 +757,10 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
             'random_state': getattr(args, 'random_state', 1),
             'method_params': getattr(args, 'method_params', None),
         },
+        'spectral': {
+            'enabled': bool(getattr(args, 'spectral', False)),
+            **(getattr(args, 'spectral_params', None) or {}),
+        },
         'output': {
             'output_dir': str(args.output_dir),
             'verbose': args.verbose,
@@ -753,7 +792,11 @@ def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
         return_barcodes=args.save_barcodes,
         vectorization_method=args.methods,
         random_state=getattr(args, 'random_state', 1),
+        spectral_features=bool(getattr(args, 'spectral', False)),
     )
+    spectral_params = getattr(args, 'spectral_params', None)
+    if spectral_params:
+        extractor.set_spectral_params(**spectral_params)
 
     method_params = getattr(args, 'method_params', None) or {}
     for method, params in method_params.items():
@@ -988,10 +1031,14 @@ def process_batch(args: argparse.Namespace) -> int:
             any(m in _LEARNED_METHODS for m in args.methods)
             and getattr(args, 'fitted_model', None) is None
         )
+        needs_spectral_range = (
+            getattr(args, 'spectral', False)
+            and (getattr(args, 'spectral_params', None) or {}).get('value_range') is None
+        )
 
         config_output = output_dir / "batch_config.yaml"
 
-        if needs_sample_range or needs_im_range or needs_learned_fit:
+        if needs_sample_range or needs_im_range or needs_learned_fit or needs_spectral_range:
             # Cases used for fitting (all cases unless --fit-split is set)
             fit_split = getattr(args, 'fit_split', None)
             if fit_split is not None:
@@ -1022,6 +1069,18 @@ def process_batch(args: argparse.Namespace) -> int:
                         file=sys.stderr
                     )
             barcode_results = _extract_batch_barcodes(cases_df, args, n_workers)
+            if needs_spectral_range:
+                ranges = [
+                    r['roi_range'] for r in barcode_results
+                    if r['status'] == 'success' and r['id'] in fit_ids and 'roi_range' in r
+                ]
+                if ranges:
+                    args.spectral_params = {
+                        **(getattr(args, 'spectral_params', None) or {}),
+                        'value_range': [
+                            min(lo for lo, _ in ranges), max(hi for _, hi in ranges)
+                        ],
+                    }
             valid_barcodes = [
                 r['barcodes'] for r in barcode_results
                 if r['status'] == 'success' and r['id'] in fit_ids and any(
@@ -1047,6 +1106,14 @@ def process_batch(args: argparse.Namespace) -> int:
                 print(f"Configuration saved (with fitted ranges): {config_output}\n")
 
             results = _vectorize_batch_results(barcode_results, extractor, args)
+            if getattr(args, 'spectral', False):
+                results = _merge_spectral_results(
+                    results,
+                    _extract_batch_barcodes(
+                        cases_df, args, n_workers,
+                        worker=_spectral_case, label="Spectral features",
+                    ),
+                )
         else:
             save_config(args, config_output)
             if args.verbose and not args.quiet:
@@ -1196,11 +1263,46 @@ def _extract_barcodes_case(
     """Extract raw barcodes for a single case (used for two-pass batch fitting)."""
     try:
         extractor = _build_extractor(args)
-        barcodes = extractor.barcode_extractor.execute(
+        barcodes, preprocessed, metadata = extractor.barcode_extractor._execute_with_image(
             image=image_path,
             mask=mask_path if mask_path and pd.notna(mask_path) else None,
         )
-        return {'id': case_id, 'status': 'success', 'barcodes': barcodes}
+        result: Dict[str, Any] = {'id': case_id, 'status': 'success', 'barcodes': barcodes}
+        if getattr(args, 'spectral', False):
+            roi = metadata.get('roi_mask')
+            values = preprocessed if roi is None else preprocessed[roi]
+            if values.size:
+                result['roi_range'] = (float(values.min()), float(values.max()))
+        return result
+    except Exception as e:
+        error_msg = traceback.format_exc() if args.verbose else str(e)
+        return {
+            'id': case_id,
+            'status': 'error',
+            'error': error_msg,
+            'features': {'id': case_id, 'status': 'error', 'error_message': str(e)},
+        }
+
+
+def _spectral_case(
+    case_id: str,
+    image_path: str,
+    mask_path: Optional[str],
+    args: argparse.Namespace,
+) -> Dict[str, Any]:
+    """Compute spectral features for a single case (second batch pass)."""
+    try:
+        extractor = _build_extractor(args)
+        preprocessed, metadata = extractor.barcode_extractor.preprocessor.preprocess(
+            image_path, mask_path if mask_path and pd.notna(mask_path) else None
+        )
+        features = spectral.spectral_features(
+            preprocessed,
+            mask=metadata.get('roi_mask'),
+            filtration=args.filtration,
+            **extractor.get_spectral_params(),
+        )
+        return {'id': case_id, 'status': 'success', 'spectral': features}
     except Exception as e:
         error_msg = traceback.format_exc() if args.verbose else str(e)
         return {
@@ -1215,16 +1317,19 @@ def _extract_batch_barcodes(
     cases_df: pd.DataFrame,
     args: argparse.Namespace,
     n_workers: int,
+    worker: Any = None,
+    label: str = "Extracting barcodes",
 ) -> List[Dict[str, Any]]:
-    """Extract barcodes across all batch cases (sequential or parallel)."""
+    """Run a per-case worker (barcode extraction by default) sequentially or in parallel."""
+    worker = worker or _extract_barcodes_case
     results: List[Dict[str, Any]] = []
     disable_pbar = args.quiet
-    desc = "Extracting barcodes" if n_workers == 1 else f"Extracting barcodes ({n_workers} workers)"
+    desc = label if n_workers == 1 else f"{label} ({n_workers} workers)"
     pbar = tqdm(total=len(cases_df), desc=desc, disable=disable_pbar, unit="case")
 
     if n_workers == 1:
         for _, row in cases_df.iterrows():
-            res = _extract_barcodes_case(
+            res = worker(
                 row['id'], row['image_path'], row.get('mask_path', None), args
             )
             results.append(res)
@@ -1235,7 +1340,7 @@ def _extract_batch_barcodes(
         with ProcessPoolExecutor(max_workers=n_workers) as executor:
             future_to_case = {
                 executor.submit(
-                    _extract_barcodes_case,
+                    worker,
                     row['id'], row['image_path'], row.get('mask_path', None), args
                 ): row['id']
                 for _, row in cases_df.iterrows()
@@ -1298,6 +1403,24 @@ def _vectorize_batch_results(
             })
 
     return results
+
+
+def _merge_spectral_results(
+    results: List[Dict[str, Any]],
+    spectral_results: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Add spectral features to successful barcode results (errors win)."""
+    by_id = {r['id']: r for r in spectral_results}
+    merged: List[Dict[str, Any]] = []
+    for res in results:
+        spec = by_id.get(res['id'])
+        if res['status'] != 'success' or spec is None:
+            merged.append(res)
+        elif spec['status'] != 'success':
+            merged.append(spec)
+        else:
+            merged.append({**res, 'features': {**res['features'], **spec['spectral']}})
+    return merged
 
 
 def _process_batch_sequential(

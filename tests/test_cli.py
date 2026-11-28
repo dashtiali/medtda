@@ -833,6 +833,56 @@ class TestIntegration:
         df_reuse = pd.read_csv(reuse_dir / "batch_features.csv")
         pd.testing.assert_frame_equal(df, df_reuse)
 
+    def test_batch_spectral_fits_range_on_train_and_reuses(self, temp_dir):
+        """Test --spectral: value_range from training rows, saved, reused on test data."""
+        import warnings
+
+        csv_path = self._make_split_csv(temp_dir)
+        cfg_path = temp_dir / "spectral_cfg.yaml"
+        with open(cfg_path, 'w') as f:
+            yaml.dump({'spectral': {'n_isovalues': 3, 'n_eigenvalues': 2}}, f)
+
+        train_dir = temp_dir / "spec_train"
+        with patch('sys.argv', [
+            'medtda', str(csv_path), '--config', str(cfg_path),
+            '--output-dir', str(train_dir), '--spectral',
+            '--fit-split', 'train', '--quiet',
+        ]):
+            assert main() == 0
+
+        saved = load_config(str(train_dir / "batch_config.yaml"))
+        assert saved['spectral']['enabled'] is True
+        lo, hi = saved['spectral']['value_range']
+        # Training images have values 100-120; the wider test image must not count
+        assert lo >= 100 and hi <= 120
+
+        df = pd.read_csv(train_dir / "batch_features.csv")
+        assert (df['status'] == 'success').all()
+        spectral_cols = [c for c in df.columns if c.startswith('big_laplacian_')]
+        assert len(spectral_cols) == 3 * (1 + 2 + 2)
+        assert any(c.startswith('persistence_stats_') for c in df.columns)
+
+        test_dir = temp_dir / "spec_test"
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with patch('sys.argv', [
+                'medtda', str(csv_path), '--config', str(train_dir / "batch_config.yaml"),
+                '--output-dir', str(test_dir), '--quiet',
+            ]):
+                assert main() == 0
+        assert not [w for w in caught if 'value_range' in str(w.message)]
+        df_test = pd.read_csv(test_dir / "batch_features.csv")
+        assert sorted(c for c in df_test.columns if c.startswith('big_laplacian_')) == sorted(spectral_cols)
+
+    def test_spectral_config_validation(self, sample_image_file, temp_dir):
+        """Test unknown keys in the spectral config section."""
+        parser = create_parser()
+        args = parser.parse_args([str(sample_image_file), '--output-dir', str(temp_dir)])
+        args = merge_config_with_args({'spectral': {'enabled': True, 'n_eigen': 3}}, args)
+        assert args.spectral is True
+        with pytest.raises(ValueError, match="Unknown key"):
+            validate_args(args)
+
     @pytest.mark.parametrize("method_params, message", [
         (['threshold'], "must be a mapping of method name"),
         ({'betti_curve': {'resolution': 5}}, "not in the enabled methods"),
