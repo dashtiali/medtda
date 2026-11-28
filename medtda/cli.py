@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 import pandas as pd
 from tqdm import tqdm
 
+from .barcodeextractor import _COMPLEX_TYPES, _LBP_DEFAULTS
 from .featureextractor import (
     FeatureExtractor,
     _SAMPLE_RANGE_METHODS,
@@ -78,6 +79,10 @@ Examples:
   #     method_params:
   #       persistence_curve: {curve: normalized_life, sigma: 0.05}
   #       topological_vector: {threshold: 20}
+
+  # Rips PH of uniform-LBP landmark point clouds instead of cubical PH. Config:
+  #   lbp: {run_lengths: [3, 4], rule: standard, max_edge_length: 45}
+  medtda cases.csv --output-dir ./results --complex lbp_rips
 
   # BIG-Laplacian spectral features (opt-in; slower than PH). Settings in config:
   #   spectral: {enabled: true, n_isovalues: 9, n_eigenvalues: 5, max_cells: null}
@@ -219,6 +224,17 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         help='Cubical complex construction type (default: T)'
     )
     
+    ph_group.add_argument(
+        '--complex',
+        type=str,
+        choices=list(_COMPLEX_TYPES),
+        default='cubical',
+        dest='complex_type',
+        help="How barcodes are computed: 'cubical' (cubical PH of intensities, "
+             "default) or 'lbp_rips' (Vietoris-Rips PH of uniform LBP landmark "
+             "point clouds; settings in the config file's 'lbp' section)"
+    )
+
     ph_group.add_argument(
         '--max-dimension',
         type=int,
@@ -457,6 +473,14 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
     
     if args.max_dimension == -1 and 'max_dimension' in ph_config:
         args.max_dimension = ph_config.get('max_dimension', -1)
+
+    if getattr(args, 'complex_type', 'cubical') == 'cubical' and 'complex_type' in ph_config:
+        # Only override if still at default
+        args.complex_type = ph_config.get('complex_type', 'cubical')
+
+    if getattr(args, 'lbp_params', None) is None and config.get('lbp'):
+        # Config-only settings; validated in validate_args()
+        args.lbp_params = config['lbp']
     
     # Merge vectorization options
     if args.methods == ['persistence_stats'] and 'methods' in vectorization:
@@ -654,6 +678,20 @@ def validate_args(args: argparse.Namespace) -> None:
     # Validate per-method vectorization parameters from the config file
     _validate_method_params(getattr(args, 'method_params', None), args.methods)
 
+    # Validate the LBP section of the config file
+    lbp_params = getattr(args, 'lbp_params', None)
+    if lbp_params is not None:
+        if not isinstance(lbp_params, dict):
+            raise ValueError("'lbp' in the config file must be a mapping")
+        unknown = set(lbp_params) - set(_LBP_DEFAULTS)
+        if unknown:
+            raise ValueError(
+                f"Unknown key(s) {sorted(unknown)} in the 'lbp' config section. "
+                f"Accepted: {', '.join(sorted(_LBP_DEFAULTS))}"
+            )
+    if getattr(args, 'complex_type', 'cubical') not in _COMPLEX_TYPES:
+        raise ValueError(f"complex_type must be one of {_COMPLEX_TYPES}")
+
     # Validate the spectral section of the config file
     spectral_params = getattr(args, 'spectral_params', None)
     if spectral_params is not None:
@@ -738,7 +776,9 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
             'filtration': args.filtration,
             'construction': args.construction,
             'max_dimension': args.max_dimension,
+            'complex_type': getattr(args, 'complex_type', 'cubical'),
         },
+        'lbp': _yaml_safe(getattr(args, 'lbp_params', None)),
         'vectorization': {
             'methods': args.methods,
             'save_barcodes': args.save_barcodes,
@@ -772,6 +812,13 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
         yaml.dump(config, f, default_flow_style=False, sort_keys=False)
 
 
+def _yaml_safe(params: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Convert tuples to lists so a settings dict dumps as plain YAML."""
+    if not params:
+        return None
+    return {k: list(v) if isinstance(v, tuple) else v for k, v in params.items()}
+
+
 def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
     """Create a FeatureExtractor from parsed CLI arguments and apply fixed ranges."""
     spacing = tuple(args.spacing) if args.spacing else None
@@ -793,7 +840,11 @@ def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
         vectorization_method=args.methods,
         random_state=getattr(args, 'random_state', 1),
         spectral_features=bool(getattr(args, 'spectral', False)),
+        complex_type=getattr(args, 'complex_type', 'cubical'),
     )
+    lbp_params = getattr(args, 'lbp_params', None)
+    if lbp_params:
+        extractor.set_lbp_params(**lbp_params)
     spectral_params = getattr(args, 'spectral_params', None)
     if spectral_params:
         extractor.set_spectral_params(**spectral_params)

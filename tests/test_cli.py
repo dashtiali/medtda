@@ -874,6 +874,36 @@ class TestIntegration:
         df_test = pd.read_csv(test_dir / "batch_features.csv")
         assert sorted(c for c in df_test.columns if c.startswith('big_laplacian_')) == sorted(spectral_cols)
 
+    def test_batch_lbp_rips_config_applied_and_saved(self, temp_dir):
+        """Test --complex lbp_rips with an 'lbp' config section."""
+        csv_path = self._make_split_csv(temp_dir)
+        cfg_path = temp_dir / "lbp_cfg.yaml"
+        with open(cfg_path, 'w') as f:
+            yaml.dump({'lbp': {'run_lengths': [4], 'starts': [0, 1], 'max_edge_length': 10}}, f)
+
+        out_dir = temp_dir / "lbp_out"
+        with patch('sys.argv', [
+            'medtda', str(csv_path), '--config', str(cfg_path),
+            '--output-dir', str(out_dir), '--complex', 'lbp_rips', '--quiet',
+        ]):
+            assert main() == 0
+
+        saved = load_config(str(out_dir / "batch_config.yaml"))
+        assert saved['persistent_homology']['complex_type'] == 'lbp_rips'
+        assert saved['lbp'] == {'run_lengths': [4], 'starts': [0, 1], 'max_edge_length': 10}
+        df = pd.read_csv(out_dir / "batch_features.csv")
+        assert (df['status'] == 'success').all()
+        assert 'persistence_stats_k4r0_H1_count' in df.columns
+        assert 'persistence_stats_k4r1_H0_count' in df.columns
+
+    def test_lbp_config_validation(self, sample_image_file, temp_dir):
+        """Test unknown keys in the lbp config section."""
+        parser = create_parser()
+        args = parser.parse_args([str(sample_image_file), '--output-dir', str(temp_dir)])
+        args = merge_config_with_args({'lbp': {'geometry': 3}}, args)
+        with pytest.raises(ValueError, match="Unknown key"):
+            validate_args(args)
+
     def test_spectral_config_validation(self, sample_image_file, temp_dir):
         """Test unknown keys in the spectral config section."""
         parser = create_parser()
