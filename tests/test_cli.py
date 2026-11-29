@@ -997,6 +997,40 @@ class TestIntegration:
         with pytest.raises(ValueError, match="Unknown filtration"):
             validate_args(args)
 
+    def test_batch_ect_fits_radius_on_train_rows(self, temp_dir):
+        """Test --ect: radius from training masks, saved, features in the output."""
+        from PIL import Image
+
+        rows = []
+        for idx, (radius, split) in enumerate([(5, 'train'), (8, 'train'), (11, 'test')]):
+            img_path = temp_dir / f"ect_img_{idx}.png"
+            mask_path = temp_dir / f"ect_mask_{idx}.png"
+            yy, xx = np.indices((30, 30))
+            disk = ((yy - 15) ** 2 + (xx - 15) ** 2 < radius ** 2).astype(np.uint8) * 255
+            Image.fromarray(np.random.default_rng(idx).integers(0, 255, (30, 30), dtype=np.uint8)).save(img_path)
+            Image.fromarray(disk).save(mask_path)
+            rows.append({'id': f'e{idx}', 'image_path': str(img_path),
+                         'mask_path': str(mask_path), 'split': split})
+        csv_path = temp_dir / "ect.csv"
+        pd.DataFrame(rows).to_csv(csv_path, index=False)
+        cfg_path = temp_dir / "ect_cfg.yaml"
+        with open(cfg_path, 'w') as f:
+            yaml.dump({'ect': {'n_directions': 4, 'resolution': 6}}, f)
+
+        out_dir = temp_dir / "ect_out"
+        with patch('sys.argv', [
+            'medtda', str(csv_path), '--config', str(cfg_path), '--output-dir', str(out_dir),
+            '--ect', '--fit-split', 'train', '--quiet',
+        ]):
+            assert main() == 0
+        saved = load_config(str(out_dir / "batch_config.yaml"))
+        assert saved['ect']['enabled'] is True
+        # The largest training disk has radius 8; the test disk (11) must not count
+        assert 7 < saved['ect']['radius'] < 8
+        df = pd.read_csv(out_dir / "batch_features.csv")
+        assert (df['status'] == 'success').all()
+        assert len([c for c in df.columns if c.startswith('ect_')]) == 4 * 6
+
     def test_lbp_config_validation(self, sample_image_file, temp_dir):
         """Test unknown keys in the lbp config section."""
         parser = create_parser()

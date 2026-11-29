@@ -26,11 +26,13 @@ from .featureextractor import (
     _SAMPLE_RANGE_METHODS,
     _IM_RANGE_METHODS,
     _LEARNED_METHODS,
+    _ECT_DEFAULTS,
     _SPECTRAL_DEFAULTS,
     _roi_value_range,
 )
 from .vectorizers import VECTORIZATION_METHODS
 from .channels import CHANNEL_MODES
+from .euler import roi_radius
 from .filtrations import validate_filtrations
 from .__version__ import __version__
 
@@ -379,6 +381,14 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
     )
 
     vec_group.add_argument(
+        '--ect',
+        action='store_true',
+        help='Also compute Euler characteristic transform features of the mask '
+             "(lesion shape). Settings go in the config file's 'ect' section "
+             '(n_directions, resolution, radius, smooth).'
+    )
+
+    vec_group.add_argument(
         '--spectral',
         action='store_true',
         help='Also compute BIG-Laplacian spectral features of the ROI across '
@@ -582,6 +592,12 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
         if rs is not None:
             args.random_state = int(rs)
 
+    ect_config = config.get('ect', {}) or {}
+    if not getattr(args, 'ect', False) and ect_config.get('enabled', False):
+        args.ect = True
+    if getattr(args, 'ect_params', None) is None:
+        args.ect_params = {k: v for k, v in ect_config.items() if k != 'enabled'} or None
+
     spectral_config = config.get('spectral', {}) or {}
     if not getattr(args, 'spectral', False) and spectral_config.get('enabled', False):
         args.spectral = True
@@ -772,6 +788,18 @@ def validate_args(args: argparse.Namespace) -> None:
     if getattr(args, 'complex_type', 'cubical') not in _COMPLEX_TYPES:
         raise ValueError(f"complex_type must be one of {_COMPLEX_TYPES}")
 
+    # Validate the ECT section of the config file
+    ect_params = getattr(args, 'ect_params', None)
+    if ect_params is not None:
+        if not isinstance(ect_params, dict):
+            raise ValueError("'ect' in the config file must be a mapping")
+        unknown = set(ect_params) - set(_ECT_DEFAULTS)
+        if unknown:
+            raise ValueError(
+                f"Unknown key(s) {sorted(unknown)} in the 'ect' config section. "
+                f"Accepted: enabled, {', '.join(sorted(_ECT_DEFAULTS))}"
+            )
+
     # Validate the spectral section of the config file
     spectral_params = getattr(args, 'spectral_params', None)
     if spectral_params is not None:
@@ -886,6 +914,10 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
             'random_state': getattr(args, 'random_state', 1),
             'method_params': getattr(args, 'method_params', None),
         },
+        'ect': {
+            'enabled': bool(getattr(args, 'ect', False)),
+            **(getattr(args, 'ect_params', None) or {}),
+        },
         'spectral': {
             'enabled': bool(getattr(args, 'spectral', False)),
             **(getattr(args, 'spectral_params', None) or {}),
@@ -933,7 +965,11 @@ def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
         channel_mode=getattr(args, 'channel_mode', None),
         channel_names=getattr(args, 'channel_names', None),
         filtrations=getattr(args, 'filtrations', None) or 'intensity',
+        ect_features=bool(getattr(args, 'ect', False)),
     )
+    ect_params = getattr(args, 'ect_params', None)
+    if ect_params:
+        extractor.set_ect_params(**ect_params)
     lbp_params = getattr(args, 'lbp_params', None)
     if lbp_params:
         extractor.set_lbp_params(**lbp_params)
@@ -1180,9 +1216,15 @@ def process_batch(args: argparse.Namespace) -> int:
             and (getattr(args, 'spectral_params', None) or {}).get('value_range') is None
         )
 
+        needs_ect_radius = (
+            getattr(args, 'ect', False)
+            and (getattr(args, 'ect_params', None) or {}).get('radius') is None
+        )
+
         config_output = output_dir / "batch_config.yaml"
 
-        if needs_sample_range or needs_im_range or needs_learned_fit or needs_spectral_range:
+        if (needs_sample_range or needs_im_range or needs_learned_fit
+                or needs_spectral_range or needs_ect_radius):
             # Cases used for fitting (all cases unless --fit-split is set)
             fit_split = getattr(args, 'fit_split', None)
             if fit_split is not None:
@@ -1225,6 +1267,15 @@ def process_batch(args: argparse.Namespace) -> int:
                             min(lo for lo, _ in ranges), max(hi for _, hi in ranges)
                         ],
                     }
+            if needs_ect_radius:
+                radii = [
+                    r['roi_radius'] for r in barcode_results
+                    if r['status'] == 'success' and r['id'] in fit_ids and 'roi_radius' in r
+                ]
+                if radii:
+                    args.ect_params = {
+                        **(getattr(args, 'ect_params', None) or {}), 'radius': max(radii),
+                    }
             valid_barcodes = [
                 r['barcodes'] for r in barcode_results
                 if r['status'] == 'success' and r['id'] in fit_ids and any(
@@ -1250,12 +1301,12 @@ def process_batch(args: argparse.Namespace) -> int:
                 print(f"Configuration saved (with fitted ranges): {config_output}\n")
 
             results = _vectorize_batch_results(barcode_results, extractor, args)
-            if getattr(args, 'spectral', False):
+            if getattr(args, 'spectral', False) or getattr(args, 'ect', False):
                 results = _merge_spectral_results(
                     results,
                     _extract_batch_barcodes(
                         cases_df, args, n_workers,
-                        worker=_spectral_case, label="Spectral features",
+                        worker=_spectral_case, label="Image features",
                     ),
                 )
         else:
@@ -1416,6 +1467,9 @@ def _extract_barcodes_case(
             lo, hi = _roi_value_range(channel_images)
             if np.isfinite(lo):
                 result['roi_range'] = (lo, hi)
+        roi = channel_images[0][2].get('roi_mask') if channel_images else None
+        if getattr(args, 'ect', False) and roi is not None:
+            result['roi_radius'] = roi_radius(roi)
         return result
     except Exception as e:
         error_msg = traceback.format_exc() if args.verbose else str(e)
@@ -1433,13 +1487,17 @@ def _spectral_case(
     mask_path: Optional[str],
     args: argparse.Namespace,
 ) -> Dict[str, Any]:
-    """Compute spectral features for a single case (second batch pass)."""
+    """Compute image-level features (spectral, ECT) for a single case (second batch pass)."""
     try:
         extractor = _build_extractor(args)
         channel_images = extractor._preprocess_channels(
             image_path, mask_path if mask_path and pd.notna(mask_path) else None
         )
-        features = extractor.spectral_features_from(channel_images)
+        features: Dict[str, Any] = {}
+        if getattr(args, 'spectral', False):
+            features.update(extractor.spectral_features_from(channel_images))
+        if getattr(args, 'ect', False):
+            features.update(extractor.ect_features_from(channel_images))
         return {'id': case_id, 'status': 'success', 'spectral': features}
     except Exception as e:
         error_msg = traceback.format_exc() if args.verbose else str(e)
