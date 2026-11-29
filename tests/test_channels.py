@@ -74,6 +74,22 @@ class TestSplitChannels:
         with pytest.raises(ValueError):
             split_channels(image, mode, names)
 
+    def test_hed_uses_the_source_type_range(self, rgb_image, tmp_path):
+        """Test HED scaling by the data type: 16-bit data equals the same 8-bit image."""
+        expected = split_channels(rgb_image, 'hed')
+        sixteen = rgb_image.astype(np.uint16) * 257  # the same intensities on 16 bits
+        got = split_channels(sixteen, 'hed')
+        for name in expected:
+            np.testing.assert_allclose(got[name], expected[name], atol=1e-12)
+        # Files: the loader keeps the original type for the scaling
+        path = tmp_path / "rgb.png"
+        Image.fromarray(rgb_image).save(path)
+        assert load_image(path, as_gray=False)[1]['dtype'] == 'uint8'
+        for name, channel in split_channels(path, 'hed').items():
+            np.testing.assert_allclose(channel, expected[name], atol=1e-12)
+        with pytest.raises(ValueError, match="intensity scale"):
+            split_channels(rgb_image * 1000.0, 'hed')
+
     def test_channel_sources(self, rgb_image):
         """Test single, colour and mapping inputs."""
         assert list(channel_sources(rgb_image[:, :, 0])) == ['']

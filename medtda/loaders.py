@@ -118,14 +118,15 @@ def _load_2d_image(path: Path, as_gray: bool = True) -> Tuple[np.ndarray, dict]:
             if image_array.shape[2] == 3 and as_gray:
                 image_array = np.mean(image_array, axis=2)
         
-        # Ensure float type
+        # Ensure float type (the original type is kept in the metadata)
+        original_dtype = str(image_array.dtype)
         image_array = image_array.astype(np.float64)
-        
+
         metadata = {
             'spacing': (1.0, 1.0),  # Default pixel spacing
             'origin': (0.0, 0.0),
             'direction': None,
-            'dtype': str(image_array.dtype),
+            'dtype': original_dtype,
             'format': path.suffix.lower()
         }
         
@@ -147,7 +148,8 @@ def _load_3d_image(path: Path) -> Tuple[np.ndarray, dict]:
         sitk_image = sitk.ReadImage(str(path))
         image_array = sitk.GetArrayFromImage(sitk_image)
         
-        # Convert to float64
+        # Convert to float64 (the original type is kept in the metadata)
+        original_dtype = str(image_array.dtype)
         image_array = image_array.astype(np.float64)
         spacing = sitk_image.GetSpacing()
         origin = sitk_image.GetOrigin()
@@ -166,7 +168,7 @@ def _load_3d_image(path: Path) -> Tuple[np.ndarray, dict]:
             'spacing': spacing,
             'origin': origin,
             'direction': direction,
-            'dtype': str(image_array.dtype),
+            'dtype': original_dtype,
             'format': path.suffix.lower()
         }
 
@@ -212,13 +214,15 @@ def _load_dicom_series(path: Path) -> Tuple[np.ndarray, dict]:
         reader.SetFileNames(dicom_files)
         reader.MetaDataDictionaryArrayUpdateOn()
         sitk_image = reader.Execute()
-        image_array = sitk.GetArrayFromImage(sitk_image).astype(np.float64)
+        image_array = sitk.GetArrayFromImage(sitk_image)
+        original_dtype = str(image_array.dtype)
+        image_array = image_array.astype(np.float64)
 
         metadata = {
             'spacing': sitk_image.GetSpacing(),
             'origin': sitk_image.GetOrigin(),
             'direction': sitk_image.GetDirection(),
-            'dtype': str(image_array.dtype),
+            'dtype': original_dtype,
             'format': 'dicom_series',
             'series_id': series_ids[0],
         }

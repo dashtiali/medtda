@@ -31,6 +31,22 @@ _CHANNEL_NAMES = {
 ImageInput = Union[str, Path, np.ndarray]
 
 
+def _intensity_scale(rgb: np.ndarray, dtype: np.dtype) -> float:
+    """Full-scale value of the source data: the type maximum for integers."""
+    if np.issubdtype(dtype, np.integer):
+        return float(np.iinfo(dtype).max)
+    peak = float(rgb.max()) if rgb.size else 0.0
+    if peak <= 1.0:
+        return 1.0
+    if peak <= 255.0:
+        return 255.0
+    raise ValueError(
+        f"Cannot tell the intensity scale of a floating-point colour image with "
+        f"maximum {peak:g}; give an integer array (e.g. uint8 or uint16) or "
+        "values in [0, 1] or [0, 255]."
+    )
+
+
 def split_channels(
     image: ImageInput,
     mode: str,
@@ -65,9 +81,11 @@ def split_channels(
         )
 
     if isinstance(image, (str, Path)):
-        rgb, _ = load_image(image, as_gray=False)
+        rgb, metadata = load_image(image, as_gray=False)
+        source_dtype = np.dtype(metadata.get('dtype', 'float64'))
     else:
         rgb = np.asarray(image)
+        source_dtype = rgb.dtype
     if rgb.ndim != 3 or rgb.shape[2] not in (3, 4):
         raise ValueError(
             f"channel mode '{mode}' needs a 2D colour image of shape (height, width, 3); "
@@ -80,8 +98,7 @@ def split_channels(
     else:
         from skimage.color import rgb2hed
         # rgb2hed expects intensities in [0, 1]
-        scale = 255.0 if rgb.max() > 1.0 else 1.0
-        stack = rgb2hed(np.clip(rgb / scale, 0.0, 1.0))
+        stack = rgb2hed(np.clip(rgb / _intensity_scale(rgb, source_dtype), 0.0, 1.0))
 
     return OrderedDict(
         (name, np.ascontiguousarray(stack[:, :, names.index(name)])) for name in selected
