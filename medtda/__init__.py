@@ -18,6 +18,7 @@ Main modules:
 - localization: Locations of persistence pairs in the image
 - filtrations: Filtration functions beyond intensity (distance, gradient, ...)
 - euler: Direct Euler characteristic curves and the Euler characteristic transform
+- distances: Distances and kernels between persistence diagrams
 - utils: Helper functions
 
 Main classes:
@@ -53,6 +54,7 @@ from . import channels
 from . import localization
 from . import filtrations
 from . import euler
+from . import distances
 from . import plotting
 
 # Import main classes
@@ -60,6 +62,7 @@ from .preprocessor import Preprocessor
 from .barcodeextractor import BarcodeExtractor
 from .featureextractor import FeatureExtractor
 from .barcodevectorizer import BarcodeVectorizer
+from .distances import DiagramKernel
 
 # Import main plotting functions
 from .plotting import (
@@ -93,11 +96,13 @@ __all__ = [
     'localization',
     'filtrations',
     'euler',
+    'distances',
     'plotting',
     'Preprocessor',
     'BarcodeExtractor',
     'FeatureExtractor',
     'BarcodeVectorizer',
+    'DiagramKernel',
     'plot_persistence_diagram',
     'plot_barcode',
     'plot_betti_curve',
