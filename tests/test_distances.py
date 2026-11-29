@@ -102,6 +102,24 @@ class TestKernels:
         with pytest.raises(ValueError):
             diagram_kernel(X, kernel='rbf')
 
+    def test_empty_diagrams_give_exact_values(self):
+        """Test kernels with empty diagrams: no spurious terms from padding."""
+        from gudhi.representations import PersistenceFisherKernel, SlicedWassersteinKernel
+        D = np.array([[0.0, 1.0], [0.2, 0.5]])
+        E = np.empty((0, 2))
+        X = [{'H1': D}, {'H1': E}, {'H1': E}]
+        for kernel in ('persistence_weighted_gaussian', 'persistence_scale_space'):
+            K = diagram_kernel(X, kernel=kernel)
+            assert K[0, 0] > 0
+            assert np.all(K[1:, :] == 0) and np.all(K[:, 1:] == 0)
+        K = diagram_kernel(X, kernel='persistence_fisher')
+        assert K[0, 1] == pytest.approx(PersistenceFisherKernel().fit([E]).transform([D])[0, 0])
+        np.testing.assert_allclose(K, K.T)
+        np.testing.assert_allclose(K[1:, 1:], 1.0)
+        K = diagram_kernel(X, kernel='sliced_wasserstein')
+        assert K[0, 1] == pytest.approx(SlicedWassersteinKernel().fit([E]).transform([D])[0, 0])
+        np.testing.assert_allclose(K[1:, 1:], 1.0)
+
     def test_sklearn_pipeline_with_precomputed_svm(self):
         """Test DiagramKernel + SVC(kernel='precomputed') in cross-validation."""
         rng = np.random.default_rng(2)

@@ -220,12 +220,41 @@ def diagram_kernel(
         raise ValueError("X and Y must have the same barcode keys.")
     out = np.zeros((len(X), len(X) if Y is None else len(Y)))
     for key in gx:
-        # GUDHI kernels need at least one point per diagram; an empty diagram
-        # is replaced by a single point on the diagonal (no contribution).
-        xs = [d if len(d) else np.zeros((1, 2)) for d in gx[key]]
-        ys = [d if len(d) else np.zeros((1, 2)) for d in gy[key]]
+        out += _key_kernel(kernel, params, gx[key], gy[key])
+    return out
+
+
+def _key_kernel(
+    kernel: str, params: Dict[str, Any], xs: List[Diagram], ys: List[Diagram]
+) -> np.ndarray:
+    """
+    Kernel matrix for one barcode key, with exact values for empty diagrams.
+
+    GUDHI's PWG, PSS and Fisher kernels reject empty diagrams. The PWG and
+    PSS kernels are sums over pairs of points, so they are 0 when either
+    diagram is empty. The sliced Wasserstein kernel handles empty diagrams
+    itself, and the Fisher kernel does when only one diagram is empty; two
+    empty diagrams are identical (Fisher distance 0, kernel 1).
+    """
+    out = np.zeros((len(xs), len(ys)))
+    if kernel == 'sliced_wasserstein':
         estimator = _kernel_estimator(kernel, params).fit(ys)
-        out += np.asarray(estimator.transform(xs), dtype=float)
+        return np.asarray(estimator.transform(xs), dtype=float)
+    ix = [i for i, d in enumerate(xs) if len(d)]
+    iy = [j for j, d in enumerate(ys) if len(d)]
+    ex = [i for i, d in enumerate(xs) if not len(d)]
+    if ix and iy:
+        estimator = _kernel_estimator(kernel, params).fit([ys[j] for j in iy])
+        out[np.ix_(ix, iy)] = estimator.transform([xs[i] for i in ix])
+    if kernel == 'persistence_fisher':
+        ey = [j for j, d in enumerate(ys) if not len(d)]
+        if ix and ey:
+            estimator = _kernel_estimator(kernel, params).fit([ys[j] for j in ey])
+            out[np.ix_(ix, ey)] = estimator.transform([xs[i] for i in ix])
+        if ex and iy:
+            estimator = _kernel_estimator(kernel, params).fit([ys[j] for j in iy])
+            out[np.ix_(ex, iy)] = estimator.transform([xs[i] for i in ex])
+        out[np.ix_(ex, ey)] = 1.0
     return out
 
 
