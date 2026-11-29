@@ -16,6 +16,7 @@ Main modules:
 - lbp: Rips persistent homology of uniform-LBP landmark point clouds
 - channels: Colour (RGB, H&E stain) and multi-channel image support
 - localization: Locations of persistence pairs in the image
+- filtrations: Filtration functions beyond intensity (distance, gradient, ...)
 - utils: Helper functions
 
 Main classes:
@@ -49,6 +50,7 @@ from . import spectral
 from . import lbp
 from . import channels
 from . import localization
+from . import filtrations
 from . import plotting
 
 # Import main classes
@@ -87,6 +89,7 @@ __all__ = [
     'lbp',
     'channels',
     'localization',
+    'filtrations',
     'plotting',
     'Preprocessor',
     'BarcodeExtractor',

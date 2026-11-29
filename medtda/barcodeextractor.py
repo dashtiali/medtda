@@ -14,6 +14,8 @@ from .loaders import load_image, load_mask
 from .ph_computer import compute_ph
 from .lbp import lbp_rips_barcodes
 from .localization import add_original_coordinates, persistence_pairs
+from .filtrations import filtration_images, validate_filtrations
+from .filtrations import is_default as filtrations_is_default
 from .base import warn_once
 import pandas as pd
 
@@ -88,6 +90,13 @@ class BarcodeExtractor:
           pattern landmark point clouds (see ``medtda.lbp``); settings via
           ``set_lbp_params()``. Barcode keys are then '{landmark set}_H{d}'.
           ``filtration_type`` and ``construction`` do not apply.
+    filtrations : str, mapping, or list of them, default='intensity'
+        Scalar fields filtered by cubical PH (see ``medtda.filtrations``):
+        'intensity', 'gaussian', 'gradient', 'distance', 'radial', 'height',
+        or a mapping with 'name', its parameters and an optional 'label'
+        (e.g. ``{'name': 'gradient', 'sigma': 2}``). With anything other than
+        intensity alone, barcode keys start with the filtration label, e.g.
+        'distance_H0'. Only for ``complex_type='cubical'``.
         
     Examples
     --------
@@ -120,7 +129,8 @@ class BarcodeExtractor:
         filtration_type: str = 'sublevel',
         construction: str = 'T',
         max_dimension: int = -1,
-        complex_type: str = 'cubical'
+        complex_type: str = 'cubical',
+        filtrations: Any = 'intensity'
     ):
         """Initialize BarcodeExtractor with parameters."""
         # Initialize preprocessor with preprocessing parameters
@@ -142,6 +152,7 @@ class BarcodeExtractor:
         self.max_dimension = max_dimension
         self.complex_type = complex_type
         self.lbp_params: Dict[str, Any] = dict(_LBP_DEFAULTS)
+        self.filtrations = validate_filtrations(filtrations)
         
         # Validate parameters
         self._validate_parameters()
@@ -169,6 +180,17 @@ class BarcodeExtractor:
             raise ValueError(
                 f"complex_type must be one of {_COMPLEX_TYPES}. Got '{self.complex_type}'."
             )
+
+    def set_filtrations(self, filtrations: Any) -> None:
+        """
+        Set the scalar field(s) filtered by cubical PH.
+
+        Parameters
+        ----------
+        filtrations : str, mapping, or list of them
+            See the class docstring and ``medtda.filtrations``.
+        """
+        self.filtrations = validate_filtrations(filtrations)
 
     def set_complex_type(self, complex_type: str) -> None:
         """
@@ -340,6 +362,7 @@ class BarcodeExtractor:
             'max_dimension': self.max_dimension,
             'complex_type': self.complex_type,
             'lbp_params': dict(self.lbp_params),
+            'filtrations': list(self.filtrations),
         }
     
     def execute(
@@ -415,10 +438,16 @@ class BarcodeExtractor:
             raise ValueError("Feature locations are available for complex_type='cubical' only.")
         preprocessed, metadata = self.preprocessor.preprocess(image, mask, label)
         maxdim = preprocessed.ndim - 1 if self.max_dimension == -1 else self.max_dimension
-        pairs = persistence_pairs(
-            preprocessed, maxdim=maxdim, construction=self.construction,
-            filtration=self.filtration_type,
-        )
+        tables = []
+        for prefix, field in self._filtration_fields(preprocessed, metadata).items():
+            table = persistence_pairs(
+                field, maxdim=maxdim, construction=self.construction,
+                filtration=self.filtration_type,
+            )
+            if prefix:
+                table.insert(0, 'filtration', prefix)
+            tables.append(table)
+        pairs = pd.concat(tables, ignore_index=True)
         if any(str(t).startswith('resample_') for t in metadata.get('transforms', [])):
             warn_once(
                 "extract_persistence_pairs: the image was resampled, so locations are "
@@ -440,13 +469,15 @@ class BarcodeExtractor:
         )
         
         if self.complex_type == 'lbp_rips':
-            barcodes = lbp_rips_barcodes(
+            if not filtrations_is_default(self.filtrations):
+                raise ValueError("filtrations apply to complex_type='cubical' only.")
+            lbp_barcodes = lbp_rips_barcodes(
                 preprocessed_image,
                 mask=preprocess_metadata.get('roi_mask'),
                 max_dimension=1 if self.max_dimension == -1 else self.max_dimension,
                 **self.lbp_params,
             )
-            return barcodes, preprocessed_image, preprocess_metadata
+            return lbp_barcodes, preprocessed_image, preprocess_metadata
 
         # Step 2: Determine maxdim for PH computation
         if self.max_dimension == -1:
@@ -454,27 +485,28 @@ class BarcodeExtractor:
         else:
             maxdim = self.max_dimension
         
-        # Step 3: Compute persistent homology
-        ph_array, dgms = compute_ph(
-            preprocessed_image,
-            maxdim=maxdim,
-            construction=self.construction,
-            filtration=self.filtration_type,
-            max_value=None
-        )
-        
-        # Step 4: Format barcodes by dimension
-        barcodes = {}
-        
-        # Include all dimensions from 0 to maxdim
-        for dim in range(maxdim + 1):
-            dim_key = f'H{dim}'
-            if dim < len(dgms):
-                # Extract birth-death pairs for this dimension
-                # dgms[dim] has shape (n_features, 2) - already in correct format
-                barcodes[dim_key] = dgms[dim]
-            else:
-                # No features for this dimension
-                barcodes[dim_key] = np.empty((0, 2))
-        
+        barcodes: Dict[str, np.ndarray] = {}
+        for prefix, field in self._filtration_fields(preprocessed_image, preprocess_metadata).items():
+            # Step 3: Compute persistent homology
+            ph_array, dgms = compute_ph(
+                field,
+                maxdim=maxdim,
+                construction=self.construction,
+                filtration=self.filtration_type,
+                max_value=None
+            )
+
+            # Step 4: Format barcodes by dimension (all dimensions 0..maxdim)
+            for dim in range(maxdim + 1):
+                dim_key = f'{prefix}_H{dim}' if prefix else f'H{dim}'
+                barcodes[dim_key] = dgms[dim] if dim < len(dgms) else np.empty((0, 2))
+
         return barcodes, preprocessed_image, preprocess_metadata
+
+    def _filtration_fields(self, preprocessed: np.ndarray, metadata: Dict) -> Dict[str, np.ndarray]:
+        """Scalar fields to filter, keyed by label ('' for intensity alone)."""
+        if filtrations_is_default(self.filtrations):
+            return {'': preprocessed}
+        return filtration_images(
+            preprocessed, self.filtrations, metadata.get('roi_mask'), self.filtration_type
+        )

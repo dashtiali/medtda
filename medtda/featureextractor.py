@@ -150,6 +150,11 @@ class FeatureExtractor:
         Random seed used by stochastic vectorization methods ('Atol',
         'AdaptiveTemplate' and the persistence codebook methods) when fitting. A 'random_state' set through
         set_vectorization_params() for a method takes precedence.
+    filtrations : str, mapping, or list of them, default='intensity'
+        Scalar fields filtered by cubical PH: 'intensity', 'gaussian',
+        'gradient', 'distance', 'radial', 'height' (see
+        ``medtda.filtrations``). With several, feature names include the
+        filtration label, e.g. 'PersStats_distance_H0_mean'.
     complex_type : {'cubical', 'lbp_rips'}, default='cubical'
         'cubical' computes cubical PH of the image intensities; 'lbp_rips'
         computes Vietoris-Rips PH of uniform-LBP landmark point clouds (see
@@ -202,7 +207,8 @@ class FeatureExtractor:
         spectral_features: bool = False,
         complex_type: str = 'cubical',
         channel_mode: Optional[str] = None,
-        channel_names: Optional[Sequence[str]] = None
+        channel_names: Optional[Sequence[str]] = None,
+        filtrations: Any = 'intensity'
     ):
         """Initialize FeatureExtractor with parameters."""
         # Initialize BarcodeExtractor for PH computation
@@ -219,7 +225,8 @@ class FeatureExtractor:
             filtration_type=filtration_type,
             construction=construction,
             max_dimension=max_dimension,
-            complex_type=complex_type
+            complex_type=complex_type,
+            filtrations=filtrations
         )
         
         # Store vectorization parameters
@@ -303,6 +310,10 @@ class FeatureExtractor:
     def set_max_dimension(self, max_dimension: int) -> None:
         """Set maximum homology dimension to compute."""
         self.barcode_extractor.set_max_dimension(max_dimension)
+
+    def set_filtrations(self, filtrations: Any) -> None:
+        """Set the scalar field(s) filtered by cubical PH (see BarcodeExtractor)."""
+        self.barcode_extractor.set_filtrations(filtrations)
 
     def set_complex_type(self, complex_type: str) -> None:
         """Set how barcodes are computed ('cubical' or 'lbp_rips')."""
