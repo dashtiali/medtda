@@ -14,6 +14,7 @@ from collections import OrderedDict
 from .barcodeextractor import BarcodeExtractor, _UNSET
 from . import spectral
 from .channels import CHANNEL_MODES, channel_sources
+import pandas as pd
 from . import vectorizers
 from .base import warn_once
 
@@ -816,6 +817,40 @@ class FeatureExtractor:
             preprocessed, metadata = preprocessor.preprocess(source, mask, label)
             out.append((name, preprocessed, metadata))
         return out
+
+    def extract_persistence_pairs(
+        self,
+        image: Union[str, Path, np.ndarray, Mapping[str, Union[str, Path, np.ndarray]]],
+        mask: Optional[Union[str, Path, np.ndarray]] = None,
+        label: Optional[int] = _UNSET  # type: ignore[assignment]
+    ) -> 'pd.DataFrame':
+        """
+        Compute persistence pairs with their image locations for every channel.
+
+        See ``BarcodeExtractor.extract_persistence_pairs``. For multi-channel
+        input a ``channel`` column is added.
+
+        Parameters
+        ----------
+        image : str, Path, numpy.ndarray or mapping
+            Input image, or a mapping of channel name to image.
+        mask : str, Path, numpy.ndarray, or None, default=None
+            Optional mask, shared by all channels.
+        label : int or None, optional
+            Label value to extract from mask. If None, uses instance default.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Persistence pairs with locations.
+        """
+        tables = []
+        for name, source in channel_sources(image, self.channel_mode, self.channel_names).items():
+            table = self.barcode_extractor.extract_persistence_pairs(source, mask, label)
+            if name:
+                table.insert(0, 'channel', name)
+            tables.append(table)
+        return pd.concat(tables, ignore_index=True)
 
     def extract_barcodes(
         self,

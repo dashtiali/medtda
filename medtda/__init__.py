@@ -15,6 +15,7 @@ Main modules:
 - spectral: BIG-Laplacian spectral features of images (beyond persistent homology)
 - lbp: Rips persistent homology of uniform-LBP landmark point clouds
 - channels: Colour (RGB, H&E stain) and multi-channel image support
+- localization: Locations of persistence pairs in the image
 - utils: Helper functions
 
 Main classes:
@@ -47,6 +48,7 @@ from . import barcodevectorizer
 from . import spectral
 from . import lbp
 from . import channels
+from . import localization
 from . import plotting
 
 # Import main classes
@@ -65,6 +67,7 @@ from .plotting import (
     plot_lifespan,
     plot_silhouette,
     plot_tropical_coordinates,
+    plot_feature_locations,
 )
 
 __all__ = [
@@ -83,6 +86,7 @@ __all__ = [
     'spectral',
     'lbp',
     'channels',
+    'localization',
     'plotting',
     'Preprocessor',
     'BarcodeExtractor',
@@ -96,4 +100,5 @@ __all__ = [
     'plot_lifespan',
     'plot_silhouette',
     'plot_tropical_coordinates',
+    'plot_feature_locations',
 ]

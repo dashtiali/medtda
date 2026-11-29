@@ -7,6 +7,7 @@ Betti curves, and persistence landscapes.
 
 import numpy as np
 import matplotlib.pyplot as plt
+import pandas as pd
 from matplotlib.patches import Rectangle
 from typing import Optional, Union, Dict, List, Tuple
 import warnings
@@ -927,4 +928,109 @@ def plot_tropical_coordinates(
     if legend:
         ax.legend()
     
+    return ax
+
+
+def plot_feature_locations(
+    image: np.ndarray,
+    pairs: 'pd.DataFrame',
+    dimensions: Optional[List[int]] = None,
+    top_n: Optional[int] = 10,
+    slice_index: Optional[int] = None,
+    ax: Optional[plt.Axes] = None,
+    cmap: str = 'gray',
+    color_palette: Optional[List] = None,
+    show_links: bool = True,
+    legend: bool = True,
+    title: Optional[str] = None,
+) -> plt.Axes:
+    """
+    Overlay the birth and death locations of persistence pairs on the image.
+
+    Births are drawn as circles and deaths as crosses, coloured by homology
+    dimension and sized by persistence; a line links each birth to its death.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        The image the pairs were computed on (e.g. the preprocessed image), 2D
+        or 3D.
+    pairs : pandas.DataFrame
+        Output of ``persistence_pairs`` or ``extract_persistence_pairs`` for
+        that image (preprocessed coordinates are used).
+    dimensions : list of int, optional
+        Homology dimensions to show; all if None.
+    top_n : int or None, default=10
+        Show only the ``top_n`` most persistent pairs per dimension (all if
+        None).
+    slice_index : int, optional
+        For 3D images, the index along the first axis to display; only
+        births and deaths on that slice are drawn. Required for 3D.
+    ax : matplotlib.axes.Axes, optional
+        Axes to plot on. If None, creates new figure.
+    cmap : str, default='gray'
+        Colormap of the image.
+    color_palette : list, optional
+        Colours per dimension. If None, uses a default palette.
+    show_links : bool, default=True
+        Draw a line from each birth to its death location.
+    legend : bool, default=True
+        Whether to show legend.
+    title : str, optional
+        Plot title.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The axes object with the plot.
+    """
+    image = np.asarray(image)
+    if image.ndim == 3:
+        if slice_index is None:
+            raise ValueError("slice_index is required for 3D images.")
+        shown = image[slice_index]
+    elif image.ndim == 2:
+        shown = image
+    else:
+        raise ValueError(f"image must be 2D or 3D, got {image.ndim}D.")
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=(6, 6))
+    ax.imshow(shown, cmap=cmap)
+
+    table = pairs
+    if dimensions is not None:
+        table = table[table['dimension'].isin(dimensions)]
+    if top_n is not None:
+        table = (table.sort_values('persistence', ascending=False)
+                 .groupby('dimension', sort=True).head(top_n))
+    if color_palette is None:
+        color_palette = ['#e41a1c', '#377eb8', '#4daf4a', '#ff7f00']
+    max_pers = float(table['persistence'].max()) if len(table) else 1.0
+    max_pers = max_pers if max_pers > 0 else 1.0
+
+    for dim in sorted(table['dimension'].unique()):
+        rows = table[table['dimension'] == dim]
+        color = color_palette[int(dim) % len(color_palette)]
+        sizes = 20 + 180 * rows['persistence'].to_numpy() / max_pers
+        by, bx = rows['birth_y'].to_numpy(), rows['birth_x'].to_numpy()
+        dy, dx = rows['death_y'].to_numpy(float), rows['death_x'].to_numpy(float)
+        on_b = np.ones(len(rows), dtype=bool)
+        on_d = np.isfinite(dy)
+        if image.ndim == 3:
+            on_b &= rows['birth_z'].to_numpy() == slice_index
+            on_d &= rows['death_z'].to_numpy(float) == slice_index
+        ax.scatter(bx[on_b], by[on_b], s=sizes[on_b], facecolors='none',
+                   edgecolors=color, linewidths=1.5, label=f'H{dim} birth')
+        ax.scatter(dx[on_d], dy[on_d], s=sizes[on_d], c=color, marker='x',
+                   linewidths=1.5, label=f'H{dim} death')
+        if show_links:
+            both = on_b & on_d
+            for x0, y0, x1, y1 in zip(bx[both], by[both], dx[both], dy[both]):
+                ax.plot([x0, x1], [y0, y1], color=color, linewidth=0.8, alpha=0.7)
+
+    ax.set_axis_off()
+    ax.set_title(title if title is not None else 'Persistent feature locations')
+    if legend and len(table):
+        ax.legend(loc='upper right', fontsize='small')
     return ax

@@ -13,6 +13,9 @@ from .preprocessor import Preprocessor, _UNSET
 from .loaders import load_image, load_mask
 from .ph_computer import compute_ph
 from .lbp import lbp_rips_barcodes
+from .localization import add_original_coordinates, persistence_pairs
+from .base import warn_once
+import pandas as pd
 
 _COMPLEX_TYPES = ('cubical', 'lbp_rips')
 
@@ -377,6 +380,51 @@ class BarcodeExtractor:
         """
         barcodes, _, _ = self._execute_with_image(image, mask, label)
         return barcodes
+
+    def extract_persistence_pairs(
+        self,
+        image: Union[str, Path, np.ndarray],
+        mask: Optional[Union[str, Path, np.ndarray]] = None,
+        label: Optional[int] = _UNSET  # type: ignore[assignment]
+    ) -> 'pd.DataFrame':
+        """
+        Compute persistence pairs with their locations in the image.
+
+        Applies the same preprocessing and PH settings as ``execute`` and
+        returns one row per pair with birth/death values and the pixel/voxel
+        indices where each pair is born and dies, in the preprocessed image
+        and (``orig_*`` columns) in the original image. Only for
+        ``complex_type='cubical'``.
+
+        Parameters
+        ----------
+        image : str, Path, or numpy.ndarray
+            Input image.
+        mask : str, Path, numpy.ndarray, or None, default=None
+            Optional mask.
+        label : int or None, optional
+            Label value to extract from mask. If None, uses instance default.
+
+        Returns
+        -------
+        pandas.DataFrame
+            See ``medtda.localization.persistence_pairs``; the ``orig_*``
+            columns are NaN if the image was resampled.
+        """
+        if self.complex_type != 'cubical':
+            raise ValueError("Feature locations are available for complex_type='cubical' only.")
+        preprocessed, metadata = self.preprocessor.preprocess(image, mask, label)
+        maxdim = preprocessed.ndim - 1 if self.max_dimension == -1 else self.max_dimension
+        pairs = persistence_pairs(
+            preprocessed, maxdim=maxdim, construction=self.construction,
+            filtration=self.filtration_type,
+        )
+        if any(str(t).startswith('resample_') for t in metadata.get('transforms', [])):
+            warn_once(
+                "extract_persistence_pairs: the image was resampled, so locations are "
+                "given in the resampled grid only (orig_* columns are NaN)."
+            )
+        return add_original_coordinates(pairs, metadata)
 
     def _execute_with_image(
         self,
