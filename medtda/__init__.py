@@ -17,6 +17,7 @@ Main modules:
 - channels: Colour (RGB, H&E stain) and multi-channel image support
 - localization: Locations of persistence pairs in the image
 - filtrations: Filtration functions beyond intensity (distance, gradient, ...)
+- euler: Direct Euler characteristic curves and the Euler characteristic transform
 - utils: Helper functions
 
 Main classes:
@@ -51,6 +52,7 @@ from . import lbp
 from . import channels
 from . import localization
 from . import filtrations
+from . import euler
 from . import plotting
 
 # Import main classes
@@ -90,6 +92,7 @@ __all__ = [
     'channels',
     'localization',
     'filtrations',
+    'euler',
     'plotting',
     'Preprocessor',
     'BarcodeExtractor',

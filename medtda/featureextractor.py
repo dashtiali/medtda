@@ -14,6 +14,7 @@ from collections import OrderedDict
 from .barcodeextractor import BarcodeExtractor, _UNSET
 from . import spectral
 from .channels import CHANNEL_MODES, channel_sources
+from .euler import euler_characteristic_transform, roi_radius
 import pandas as pd
 from . import vectorizers
 from .base import warn_once
@@ -73,6 +74,14 @@ def _group_by_complex(barcodes: Dict[str, np.ndarray]) -> Dict[str, Dict[str, np
         groups.setdefault(prefix, {})[dim_key] = bars
     return groups
 
+
+# Default parameters of the Euler characteristic transform features
+_ECT_DEFAULTS: Dict[str, Any] = {
+    'n_directions': 8,
+    'resolution': 32,
+    'radius': None,
+    'smooth': False,
+}
 
 # Default parameters of the BIG-Laplacian spectral features
 _SPECTRAL_DEFAULTS: Dict[str, Any] = {
@@ -170,6 +179,10 @@ class FeatureExtractor:
         so ``normalize=True`` is recommended.
     channel_names : sequence of str, optional
         Subset of channels to use, e.g. ['H', 'E'].
+    ect_features : bool, default=False
+        If True, also compute the Euler characteristic transform of the mask
+        (lesion shape; see ``medtda.euler`` and ``set_ect_params()``). Needs a
+        mask; ``fit()`` sets the threshold radius from the training masks.
     spectral_features : bool, default=False
         If True, also compute BIG-Laplacian spectral features of the
         preprocessed image within the ROI across isovalues (see
@@ -208,7 +221,8 @@ class FeatureExtractor:
         complex_type: str = 'cubical',
         channel_mode: Optional[str] = None,
         channel_names: Optional[Sequence[str]] = None,
-        filtrations: Any = 'intensity'
+        filtrations: Any = 'intensity',
+        ect_features: bool = False
     ):
         """Initialize FeatureExtractor with parameters."""
         # Initialize BarcodeExtractor for PH computation
@@ -238,6 +252,8 @@ class FeatureExtractor:
         self.spectral_features = spectral_features
         self._spectral_params: Dict[str, Any] = dict(_SPECTRAL_DEFAULTS)
         self.set_channels(channel_mode, channel_names)
+        self.ect_features = ect_features
+        self._ect_params: Dict[str, Any] = dict(_ECT_DEFAULTS)
         
         # Initialize vectorization methods
         if isinstance(vectorization_method, str):
@@ -369,6 +385,41 @@ class FeatureExtractor:
             )
         self.channel_mode = channel_mode
         self.channel_names = None if channel_names is None else list(channel_names)
+
+    def set_ect_features(self, enabled: bool) -> None:
+        """Enable or disable Euler characteristic transform features of the mask."""
+        self.ect_features = enabled
+
+    def set_ect_params(self, **params) -> None:
+        """
+        Update parameters of the Euler characteristic transform features.
+
+        Parameters
+        ----------
+        **params
+            Any of ``n_directions`` (default 8), ``resolution`` (32),
+            ``radius`` (None; set by ``fit()``) and ``smooth`` (False). See
+            ``medtda.euler.euler_characteristic_transform``.
+        """
+        unknown = set(params) - set(_ECT_DEFAULTS)
+        if unknown:
+            raise ValueError(
+                f"Unknown ECT parameter(s) {sorted(unknown)}. Accepted: {sorted(_ECT_DEFAULTS)}"
+            )
+        self._ect_params.update(params)
+
+    def get_ect_params(self) -> Dict[str, Any]:
+        """Return the current Euler characteristic transform parameters."""
+        return dict(self._ect_params)
+
+    def ect_features_from(
+        self, channel_images: Sequence[Tuple[str, np.ndarray, Dict]]
+    ) -> Dict[str, float]:
+        """ECT features of the (shared) ROI of preprocessed channel images."""
+        roi = channel_images[0][2].get('roi_mask') if channel_images else None
+        if roi is None:
+            raise ValueError("Euler characteristic transform features need a mask.")
+        return euler_characteristic_transform(roi, **self._ect_params)
 
     def set_spectral_features(self, enabled: bool) -> None:
         """Enable or disable BIG-Laplacian spectral features."""
@@ -516,6 +567,8 @@ class FeatureExtractor:
             'vectorization_params': self._vectorization_params.copy(),
             'channel_mode': self.channel_mode,
             'channel_names': self.channel_names,
+            'ect_features': self.ect_features,
+            'ect_params': self.get_ect_params(),
             'spectral_features': self.spectral_features,
             'spectral_params': self.get_spectral_params(),
         }
@@ -698,6 +751,7 @@ class FeatureExtractor:
 
         barcodes_list = []
         roi_min, roi_max = np.inf, -np.inf
+        max_radius = 0.0
         for idx, image in enumerate(images):
             mask = masks[idx] if masks is not None else None
             label = labels[idx] if labels is not None else _UNSET
@@ -706,9 +760,13 @@ class FeatureExtractor:
             if self.spectral_features:
                 lo, hi = _roi_value_range(channel_images)
                 roi_min, roi_max = min(roi_min, lo), max(roi_max, hi)
+            if self.ect_features and channel_images[0][2].get('roi_mask') is not None:
+                max_radius = max(max_radius, roi_radius(channel_images[0][2]['roi_mask']))
 
         if self.spectral_features and np.isfinite(roi_min):
             self._spectral_params['value_range'] = [roi_min, roi_max]
+        if self.ect_features and max_radius > 0:
+            self._ect_params['radius'] = max_radius
 
         return self.fit_barcodes(barcodes_list)
 
@@ -959,6 +1017,10 @@ class FeatureExtractor:
         # Step 3 (optional): spectral features of the preprocessed image(s)
         if self.spectral_features:
             features.update(self.spectral_features_from(channel_images))
+
+        # Step 4 (optional): Euler characteristic transform of the mask
+        if self.ect_features:
+            features.update(self.ect_features_from(channel_images))
 
         # Step 3: Return features (and optionally barcodes)
         if self.return_barcodes:
