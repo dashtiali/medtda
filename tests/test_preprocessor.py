@@ -173,6 +173,21 @@ class TestPreprocessorPreprocess:
         assert any('window' in t for t in metadata['transforms'])
 
 
+    def test_single_dicom_slice_uses_ct_background(self, tmp_path):
+        """Test a 2D DICOM slice gets the CT background (-3000), other 2D images 0."""
+        sitk = pytest.importorskip("SimpleITK")
+        arr = np.full((8, 8), -500, dtype=np.int16)
+        path = tmp_path / "ct_slice.dcm"
+        sitk.WriteImage(sitk.GetImageFromArray(arr), str(path))
+        mask = np.zeros((8, 8), dtype=np.uint8)
+        mask[2:6, 2:6] = 1
+        preprocessor = Preprocessor(crop_to_roi=False)
+        image, metadata = preprocessor.preprocess(path, mask)
+        assert metadata['background_value'] == -3000.0
+        assert image[0, 0] == -3000.0 and image[3, 3] == -500.0
+        _, metadata = preprocessor.preprocess(arr.astype(float), mask)
+        assert metadata['background_value'] == 0.0
+
 class TestPreprocessorGetInfo:
     """Tests for get_preprocessing_info method."""
     

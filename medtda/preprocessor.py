@@ -17,6 +17,9 @@ from .base import warn_once
 # Sentinel value to distinguish "not provided" from "None"
 _UNSET = object()
 
+# Loader formats (metadata 'format') of DICOM data
+_DICOM_FORMATS = ('.dcm', '.dicom', 'dicom_series')
+
 
 class Preprocessor:
     """
@@ -50,7 +53,8 @@ class Preprocessor:
         If None, automatically determined:
         - If normalize=True: -1 (below [0,1] range)
         - If normalize=False and 2D: 0
-        - If normalize=False and 3D/4D: -3000
+        - If normalize=False and 3D/4D, or a DICOM file or series of any
+          dimension: -3000 (below the CT Hounsfield range)
     label : int or None, default=None
         For multi-label masks, which label value to consider as foreground.
         If None, treat mask as binary (any non-zero value is foreground).
@@ -411,11 +415,13 @@ class Preprocessor:
                 actual_background_value = self.background_value
             else:
                 # Auto-determine based on normalization and dimensions
+                # A single DICOM slice is 2D but keeps the CT/HU default
+                is_dicom = img_metadata.get('format') in _DICOM_FORMATS
                 if self.normalize:
                     actual_background_value = -1.0
-                elif image_array.ndim == 2:
+                elif image_array.ndim == 2 and not is_dicom:
                     actual_background_value = 0.0
-                else:  # 3D or 4D
+                else:  # 3D or 4D, or DICOM
                     actual_background_value = -3000.0
             
             # Apply mask
