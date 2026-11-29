@@ -1292,7 +1292,8 @@ def process_batch(args: argparse.Namespace) -> int:
                     if needs_im_range and 'im_range' in params:
                         args.im_range = params['im_range']
                 if needs_learned_fit:
-                    fitted_path = output_dir / "fitted_vectorizers.pkl"
+                    # Absolute, so the saved config works from any directory
+                    fitted_path = (output_dir / "fitted_vectorizers.pkl").resolve()
                     extractor.save_fitted_models(fitted_path)
                     args.fitted_model = str(fitted_path)
 

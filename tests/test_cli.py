@@ -997,6 +997,59 @@ class TestIntegration:
         with pytest.raises(ValueError, match="Unknown filtration"):
             validate_args(args)
 
+    def test_batch_fit_keeps_given_fitted_model_and_ranges(self, temp_dir, monkeypatch):
+        """Test fitting other ranges does not refit a given model or replace given ranges."""
+        from PIL import Image
+        import pickle
+
+        monkeypatch.chdir(temp_dir)
+        rng = np.random.default_rng(11)
+
+        def make_csv(name, n, low):
+            rows = []
+            for idx in range(n):
+                path = temp_dir / f"{name}_{idx}.png"
+                arr = rng.integers(low, low + 120, size=(24, 24), dtype=np.uint8)
+                Image.fromarray(arr).save(path)
+                rows.append({'id': f'{name}_{idx}', 'image_path': str(path)})
+            csv = temp_dir / f"{name}.csv"
+            pd.DataFrame(rows).to_csv(csv, index=False)
+            return csv
+
+        train_csv, test_csv = make_csv('train', 3, 0), make_csv('test', 3, 120)
+
+        def run(csv, out, *extra):
+            with patch('sys.argv', ['medtda', str(csv), '--output-dir', out, '--quiet', *extra]):
+                assert main() == 0
+            return pd.read_csv(temp_dir / out / "batch_features.csv")
+
+        # A relative output directory still gives an absolute model path
+        run(train_csv, 'train_out', '--methods', 'atol')
+        saved = load_config(str(temp_dir / 'train_out' / 'batch_config.yaml'))
+        fitted = Path(saved['vectorization']['fitted_model'])
+        assert fitted.is_absolute() and fitted.exists()
+        models = pickle.loads(fitted.read_bytes())
+
+        # Reference runs that need no fitting
+        atol_only = run(test_csv, 'ref_atol', '--methods', 'atol', '--fitted-model', str(fitted))
+        betti_only = run(test_csv, 'ref_betti', '--methods', 'betti_curve', '--sample-range', '0', '1')
+
+        # betti_curve needs a fitted sample_range: atol must keep the given model
+        both = run(test_csv, 'both', '--methods', 'betti_curve', 'atol', '--fitted-model', str(fitted))
+        atol_cols = [c for c in atol_only.columns if c.startswith('atol_')]
+        assert atol_cols
+        pd.testing.assert_frame_equal(both[atol_cols], atol_only[atol_cols])
+        assert pickle.loads(fitted.read_bytes()).keys() == models.keys()
+
+        # persistence_image needs a fitted im_range: the given sample_range is kept
+        both = run(test_csv, 'ranges', '--methods', 'betti_curve', 'persistence_image',
+                   '--sample-range', '0', '1')
+        betti_cols = [c for c in betti_only.columns if c.startswith('betti_curve_')]
+        assert betti_cols
+        pd.testing.assert_frame_equal(both[betti_cols], betti_only[betti_cols])
+        saved = load_config(str(temp_dir / 'ranges' / 'batch_config.yaml'))
+        assert saved['vectorization']['sample_range'] == [0.0, 1.0]
+
     def test_batch_ect_fits_radius_on_train_rows(self, temp_dir):
         """Test --ect: radius from training masks, saved, features in the output."""
         from PIL import Image

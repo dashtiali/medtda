@@ -109,11 +109,8 @@ class BarcodeVectorizer(BaseEstimator, TransformerMixin):
 
         extractor = self._build_extractor()
         if any(np.size(bc) > 0 for barcodes in X for bc in barcodes.values()):
+            # Parameters given by the user (e.g. sample_range) are kept
             extractor.fit_barcodes(X)
-
-        # User-provided parameters take precedence over fitted values
-        for method, params in (self.vectorization_params or {}).items():
-            extractor.set_vectorization_params(method, **params)
 
         self.extractor_ = extractor
         self.feature_names_out_ = np.asarray(

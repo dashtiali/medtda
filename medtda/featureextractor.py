@@ -5,9 +5,10 @@ This module provides the FeatureExtractor class for extracting vectorized
 TDA features from medical images.
 """
 
+import inspect
 import pickle
 import numpy as np
-from typing import Union, Optional, List, Dict, Tuple, Any, Callable, Mapping, Sequence
+from typing import Union, Optional, List, Dict, Tuple, Any, Callable, Mapping, Sequence, Set
 from pathlib import Path
 from collections import OrderedDict
 
@@ -62,6 +63,42 @@ def _roi_value_range(channel_images: Sequence[Tuple[str, np.ndarray, Dict]]) -> 
         if values.size:
             lo, hi = min(lo, float(values.min())), max(hi, float(values.max()))
     return lo, hi
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    """Compare parameter values, including arrays."""
+    try:
+        return bool(a == b)
+    except (ValueError, TypeError):
+        return bool(np.array_equal(np.asarray(a), np.asarray(b)))
+
+
+def _method_defaults(method_name: str) -> Dict[str, Any]:
+    """Default parameter values of a vectorization method."""
+    func = vectorizers.VECTORIZATION_METHODS[method_name]
+    return {
+        k: p.default for k, p in inspect.signature(func).parameters.items()  # type: ignore[arg-type]
+        if p.default is not inspect.Parameter.empty
+    }
+
+
+def _learned_output_length(method_name: str, params: Dict[str, Any]) -> int:
+    """Length of a learned method's feature vector for the given parameters."""
+    defaults = _method_defaults(method_name)
+
+    def get(key: str) -> int:
+        return int(params.get(key, defaults[key]))
+
+    name = vectorizers.VECTORIZATION_METHODS[method_name].__name__  # type: ignore[union-attr]
+    if name == 'atol':
+        return get('n_clusters')
+    if name == 'template_function':
+        return (get('d') - 1) ** 2
+    if name == 'adaptive_template':
+        return get('n_components')
+    if 'vlad' in name:
+        return 2 * get('n_words')
+    return get('n_words')
 
 
 def _group_by_complex(barcodes: Dict[str, np.ndarray]) -> Dict[str, Dict[str, np.ndarray]]:
@@ -249,6 +286,12 @@ class FeatureExtractor:
         self._vectorization_methods: Dict[str, bool] = {}
         self._vectorization_params: Dict[str, Dict[str, Any]] = {}
         self._fitted_models: Dict[str, Dict[str, Any]] = {}
+        # (scope, key) of values set by fit(), which a later fit() may replace;
+        # values set by the user are kept. Scope is a method name, 'spectral'
+        # or 'ect'.
+        self._fitted_params: Set[Tuple[str, str]] = set()
+        # Methods whose models come from load_fitted_models(); fit() keeps them
+        self._loaded_models: Set[str] = set()
         self.spectral_features = spectral_features
         self._spectral_params: Dict[str, Any] = dict(_SPECTRAL_DEFAULTS)
         self.set_channels(channel_mode, channel_names)
@@ -407,6 +450,7 @@ class FeatureExtractor:
                 f"Unknown ECT parameter(s) {sorted(unknown)}. Accepted: {sorted(_ECT_DEFAULTS)}"
             )
         self._ect_params.update(params)
+        self._fitted_params -= {('ect', key) for key in params}
 
     def get_ect_params(self) -> Dict[str, Any]:
         """Return the current Euler characteristic transform parameters."""
@@ -443,6 +487,7 @@ class FeatureExtractor:
                 f"Accepted: {sorted(_SPECTRAL_DEFAULTS)}"
             )
         self._spectral_params.update(params)
+        self._fitted_params -= {('spectral', key) for key in params}
 
     def get_spectral_params(self) -> Dict[str, Any]:
         """Return the current BIG-Laplacian spectral parameters."""
@@ -465,6 +510,9 @@ class FeatureExtractor:
         self._validate_vectorization_method(method)
         self._vectorization_methods = {method: True}
         self._vectorization_params = {method: params}
+        self._fitted_models.clear()
+        self._loaded_models.clear()
+        self._fitted_params = {p for p in self._fitted_params if p[0] in ('spectral', 'ect')}
     
     def set_vectorization_params(self, method: str, **params) -> None:
         """
@@ -482,7 +530,18 @@ class FeatureExtractor:
                 f"Method '{method}' is not enabled. "
                 f"Enable it first using enable_vectorization_methods()."
             )
-        self._vectorization_params[method].update(params)
+        current = self._vectorization_params[method]
+        previous = {**_method_defaults(method), **current}
+        changed = any(
+            key not in previous or not _same_value(previous[key], value)
+            for key, value in params.items()
+        )
+        current.update(params)
+        self._fitted_params -= {(method, key) for key in params}
+        # A learned model fitted with other parameters no longer applies
+        if changed and method in _LEARNED_METHODS:
+            self._fitted_models.pop(method, None)
+            self._loaded_models.discard(method)
     
     def enable_vectorization_methods(self, methods: List[str]) -> None:
         """
@@ -519,6 +578,9 @@ class FeatureExtractor:
             del self._vectorization_methods[method]
             if method in self._vectorization_params:
                 del self._vectorization_params[method]
+            self._fitted_models.pop(method, None)
+            self._loaded_models.discard(method)
+            self._fitted_params = {p for p in self._fitted_params if p[0] != method}
     
     def get_enabled_vectorization_methods(self) -> List[str]:
         """
@@ -582,8 +644,13 @@ class FeatureExtractor:
 
         Computes dataset-wide filtration and persistence bounds across all
         provided barcode dictionaries and stores ``sample_range`` / ``im_range``
-        for any enabled grid-based vectorization methods. The spectral
-        ``value_range`` needs the images and is only set by ``fit()``.
+        for any enabled grid-based vectorization methods, and fits the
+        learned models. The spectral ``value_range`` needs the images and is
+        only set by ``fit()``.
+
+        Values set by the user (e.g. a fixed ``sample_range``) and models
+        loaded with ``load_fitted_models()`` are kept; values from an earlier
+        fit are replaced.
 
         Parameters
         ----------
@@ -618,12 +685,16 @@ class FeatureExtractor:
 
         for method_name in self._vectorization_methods:
             if method_name in _SAMPLE_RANGE_METHODS:
-                self._vectorization_params[method_name]['sample_range'] = [b_min, d_max]
+                self._fit_value(
+                    method_name, 'sample_range', self._vectorization_params[method_name],
+                    [b_min, d_max],
+                )
             elif method_name in _IM_RANGE_METHODS:
-                self._vectorization_params[method_name]['im_range'] = [
-                    b_min, b_max, p_min, p_max
-                ]
-            elif method_name in _LEARNED_METHODS:
+                self._fit_value(
+                    method_name, 'im_range', self._vectorization_params[method_name],
+                    [b_min, b_max, p_min, p_max],
+                )
+            elif method_name in _LEARNED_METHODS and method_name not in self._loaded_models:
                 dim_keys = list(dict.fromkeys(
                     k for bcs in barcodes_list for k in bcs.keys()
                 ))
@@ -661,6 +732,13 @@ class FeatureExtractor:
                 self._fitted_models[method_name] = dim_models
 
         return self
+
+    def _fit_value(self, scope: str, key: str, store: Dict[str, Any], value: Any) -> None:
+        """Store a fitted value unless the user has set this parameter."""
+        if store.get(key) is not None and (scope, key) not in self._fitted_params:
+            return
+        store[key] = value
+        self._fitted_params.add((scope, key))
 
     def save_fitted_models(self, path: Union[str, Path]) -> None:
         """
@@ -708,6 +786,7 @@ class FeatureExtractor:
                 "created by save_fitted_models()."
             )
         self._fitted_models = fitted_models
+        self._loaded_models = set(fitted_models)
         return self
 
     def fit(
@@ -723,7 +802,8 @@ class FeatureExtractor:
         ``sample_range`` / ``im_range`` parameters on enabled grid-based
         vectorizers so feature columns are comparable across images. With
         spectral features enabled, also sets their ``value_range`` to the
-        range of preprocessed values inside the ROIs.
+        range of preprocessed values inside the ROIs. Values set by the user
+        are kept (see ``fit_barcodes``).
 
         Parameters
         ----------
@@ -764,9 +844,9 @@ class FeatureExtractor:
                 max_radius = max(max_radius, roi_radius(channel_images[0][2]['roi_mask']))
 
         if self.spectral_features and np.isfinite(roi_min):
-            self._spectral_params['value_range'] = [roi_min, roi_max]
+            self._fit_value('spectral', 'value_range', self._spectral_params, [roi_min, roi_max])
         if self.ect_features and max_radius > 0:
-            self._ect_params['radius'] = max_radius
+            self._fit_value('ect', 'radius', self._ect_params, max_radius)
 
         return self.fit_barcodes(barcodes_list)
 
@@ -822,8 +902,12 @@ class FeatureExtractor:
                 call_params = dict(method_params)
                 if method_name in _STOCHASTIC_METHODS:
                     call_params.setdefault('random_state', self.random_state)
-                if method_name in _LEARNED_METHODS and dim_key in fitted_by_dim:
-                    fitted_val = fitted_by_dim[dim_key]
+                fitted_val = fitted_by_dim.get(dim_key)
+                if method_name in _LEARNED_METHODS and fitted_by_dim and fitted_val is None:
+                    # No training points in this dimension: a zero vector
+                    # instead of a model fitted on this barcode alone
+                    feature_vector = np.zeros(_learned_output_length(method_name, method_params))
+                elif method_name in _LEARNED_METHODS and dim_key in fitted_by_dim:
                     if method_name in ('atol', 'Atol'):
                         call_params['fitted_model'] = fitted_val
                     elif method_name in ('template_function', 'TemplateFunction'):
@@ -834,8 +918,9 @@ class FeatureExtractor:
                         call_params['fitted_ellipses'] = fitted_val
                     elif method_name in _CODEBOOK_METHODS:
                         call_params['codebook'] = fitted_val
-
-                feature_vector = method_func(barcode, **call_params)
+                    feature_vector = method_func(barcode, **call_params)
+                else:
+                    feature_vector = method_func(barcode, **call_params)
 
                 if isinstance(feature_vector, dict):
                     for feat_name, feat_value in feature_vector.items():

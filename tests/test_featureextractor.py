@@ -609,3 +609,89 @@ class TestFeatureExtractorFittedModelsIO:
             pickle.dump([1, 2, 3], f)
         with pytest.raises(ValueError, match="does not contain fitted"):
             FeatureExtractor(vectorization_method='Atol').load_fitted_models(path)
+
+
+class TestFitKeepsUserValues:
+    """Tests that fit() keeps user values and loaded models, and drops stale models."""
+
+    @staticmethod
+    def _barcodes(scale, seed=0, n=3):
+        rng = np.random.default_rng(seed)
+        return [{'H0': np.sort(rng.random((10, 2)) * scale, axis=1),
+                 'H1': np.sort(rng.random((5, 2)) * scale, axis=1)} for _ in range(n)]
+
+    def test_user_ranges_kept_and_fitted_ranges_refit(self):
+        """Test a fixed sample_range survives fit(); fitted ranges follow new data."""
+        fe = FeatureExtractor(vectorization_method=['BettiCurve', 'PersImage'])
+        fe.set_vectorization_params('BettiCurve', sample_range=[0, 1])
+        fe.fit_barcodes(self._barcodes(1.0))
+        first = fe.get_vectorization_params('PersImage')['im_range']
+        fe.fit_barcodes(self._barcodes(5.0))
+        assert fe.get_vectorization_params('BettiCurve')['sample_range'] == [0, 1]
+        assert fe.get_vectorization_params('PersImage')['im_range'] != first
+        # Setting the value by hand after a fit makes it fixed
+        fe.set_vectorization_params('PersImage', im_range=[0, 1, 0, 1])
+        fe.fit_barcodes(self._barcodes(1.0))
+        assert fe.get_vectorization_params('PersImage')['im_range'] == [0, 1, 0, 1]
+
+    def test_spectral_range_and_ect_radius_kept(self):
+        """Test fixed spectral value_range and ECT radius survive fit()."""
+        rng = np.random.default_rng(1)
+        images = [rng.random((20, 20)) for _ in range(2)]
+        mask = np.zeros((20, 20), dtype=np.uint8)
+        mask[4:16, 4:16] = 1
+        fe = FeatureExtractor(spectral_features=True, ect_features=True)
+        fe.set_spectral_params(value_range=[0.0, 2.0])
+        fe.set_ect_params(radius=50.0)
+        fe.fit(images, [mask, mask])
+        assert fe.get_spectral_params()['value_range'] == [0.0, 2.0]
+        assert fe.get_ect_params()['radius'] == 50.0
+
+    def test_loaded_models_kept_by_fit(self, tmp_path):
+        """Test models from load_fitted_models() are not refitted on new data."""
+        train = self._barcodes(1.0)
+        fe = FeatureExtractor(vectorization_method=['Atol'])
+        fe.fit_barcodes(train)
+        fe.save_fitted_models(tmp_path / 'models.pkl')
+        expected = fe.vectorize_barcodes(train[0])
+
+        other = FeatureExtractor(vectorization_method=['Atol', 'BettiCurve'])
+        other.load_fitted_models(tmp_path / 'models.pkl')
+        other.fit_barcodes(self._barcodes(5.0, seed=3))
+        got = other.vectorize_barcodes(train[0])
+        for key, value in expected.items():
+            assert got[key] == pytest.approx(value)
+
+    def test_changed_params_drop_fitted_model(self):
+        """Test a learned model is dropped when its parameters change."""
+        fe = FeatureExtractor(vectorization_method=['Atol'])
+        fe.fit_barcodes(self._barcodes(1.0))
+        fe.set_vectorization_params('Atol', n_clusters=2)  # the default: model kept
+        assert 'Atol' in fe._fitted_models
+        fe.set_vectorization_params('Atol', n_clusters=4)
+        assert 'Atol' not in fe._fitted_models
+        fe.fit_barcodes(self._barcodes(1.0))
+        features = fe.vectorize_barcodes(self._barcodes(1.0)[0])
+        h1 = [v for k, v in features.items() if k.startswith('Atol_H1_')]
+        assert len(h1) == 4 and np.count_nonzero(h1) > 2
+
+    @pytest.mark.parametrize("method, params, length", [
+        ('Atol', {'n_clusters': 3}, 3),
+        ('TemplateFunction', {'d': 4}, 9),
+        ('PersBoW', {'n_words': 4}, 4),
+        ('PersVLAD', {'n_words': 4}, 8),
+    ])
+    def test_dimension_without_training_points_gives_zeros(self, method, params, length):
+        """Test zeros, not a per-barcode fit, for a dimension empty in training."""
+        import warnings
+        train = [{'H0': bc['H0'], 'H1': np.empty((0, 2))} for bc in self._barcodes(1.0)]
+        fe = FeatureExtractor(vectorization_method=[method])
+        fe.set_vectorization_params(method, **params)
+        fe.fit_barcodes(train)
+        test = {'H0': train[0]['H0'], 'H1': np.array([[0.1, 0.5], [0.2, 0.9], [0.3, 0.4]])}
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            features = fe.vectorize_barcodes(test)
+        assert not [w for w in caught if 'single barcode' in str(w.message)]
+        h1 = [v for k, v in features.items() if f'{method}_H1_' in k]
+        assert len(h1) == length and not any(h1)
