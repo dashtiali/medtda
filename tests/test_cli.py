@@ -967,6 +967,36 @@ class TestIntegration:
         with pytest.raises(ValueError, match="cannot be combined"):
             validate_args(args)
 
+    def test_batch_filtrations_cli_and_config(self, temp_dir):
+        """Test --filtrations and filtration mappings from the config file."""
+        csv_path = self._make_split_csv(temp_dir)
+        cfg_path = temp_dir / "filt_cfg.yaml"
+        with open(cfg_path, 'w') as f:
+            yaml.dump({'persistent_homology': {
+                'filtrations': ['intensity', {'name': 'gradient', 'sigma': 2}],
+            }}, f)
+        out_dir = temp_dir / "filt_out"
+        with patch('sys.argv', [
+            'medtda', str(csv_path), '--config', str(cfg_path),
+            '--output-dir', str(out_dir), '--quiet',
+        ]):
+            assert main() == 0
+        df = pd.read_csv(out_dir / "batch_features.csv")
+        assert (df['status'] == 'success').all()
+        assert 'persistence_stats_gradient2_H0_count' in df.columns
+        assert 'persistence_stats_intensity_H1_count' in df.columns
+        saved = load_config(str(out_dir / "batch_config.yaml"))
+        assert saved['persistent_homology']['filtrations'] == [
+            'intensity', {'name': 'gradient', 'sigma': 2},
+        ]
+
+        parser = create_parser()
+        args = parser.parse_args([
+            str(csv_path), '--output-dir', str(temp_dir), '--filtrations', 'curvature',
+        ])
+        with pytest.raises(ValueError, match="Unknown filtration"):
+            validate_args(args)
+
     def test_lbp_config_validation(self, sample_image_file, temp_dir):
         """Test unknown keys in the lbp config section."""
         parser = create_parser()

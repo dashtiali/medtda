@@ -31,6 +31,7 @@ from .featureextractor import (
 )
 from .vectorizers import VECTORIZATION_METHODS
 from .channels import CHANNEL_MODES
+from .filtrations import validate_filtrations
 from .__version__ import __version__
 
 
@@ -81,6 +82,9 @@ Examples:
   #     method_params:
   #       persistence_curve: {curve: normalized_life, sigma: 0.05}
   #       topological_vector: {threshold: 20}
+
+  # Shape and margin topology in addition to intensity
+  medtda cases.csv --output-dir ./results --filtrations intensity distance gradient
 
   # Colour histology: per-stain features (haematoxylin and eosin)
   medtda cases.csv --output-dir ./results --channel-mode hed --channel-names H E --normalize
@@ -262,6 +266,19 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
         help='Cubical complex construction type (default: T)'
     )
     
+    ph_group.add_argument(
+        '--filtrations',
+        type=str,
+        nargs='+',
+        default=None,
+        metavar='NAME',
+        help="Scalar field(s) filtered by cubical PH: intensity (default), gaussian, "
+             "gradient, distance (lesion shape; needs a mask), radial, height. With "
+             "several, feature names include the filtration. Parameters (e.g. sigma) "
+             "go in the config file: persistent_homology: {filtrations: "
+             "[intensity, {name: gradient, sigma: 2}]}"
+    )
+
     ph_group.add_argument(
         '--complex',
         type=str,
@@ -512,6 +529,9 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
     if args.max_dimension == -1 and 'max_dimension' in ph_config:
         args.max_dimension = ph_config.get('max_dimension', -1)
 
+    if getattr(args, 'filtrations', None) is None and ph_config.get('filtrations'):
+        args.filtrations = ph_config['filtrations']
+
     if getattr(args, 'complex_type', 'cubical') == 'cubical' and 'complex_type' in ph_config:
         # Only override if still at default
         args.complex_type = ph_config.get('complex_type', 'cubical')
@@ -724,6 +744,10 @@ def validate_args(args: argparse.Namespace) -> None:
     # Validate per-method vectorization parameters from the config file
     _validate_method_params(getattr(args, 'method_params', None), args.methods)
 
+    # Validate filtrations
+    if getattr(args, 'filtrations', None) is not None:
+        validate_filtrations(args.filtrations)
+
     # Validate channel settings
     channel_mode = getattr(args, 'channel_mode', None)
     if channel_mode is not None and channel_mode not in CHANNEL_MODES:
@@ -833,6 +857,10 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
             'construction': args.construction,
             'max_dimension': args.max_dimension,
             'complex_type': getattr(args, 'complex_type', 'cubical'),
+            'filtrations': (
+                [f if isinstance(f, str) else dict(f) for f in args.filtrations]
+                if getattr(args, 'filtrations', None) is not None else None
+            ),
         },
         'lbp': _yaml_safe(getattr(args, 'lbp_params', None)),
         'channels': {
@@ -904,6 +932,7 @@ def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
         complex_type=getattr(args, 'complex_type', 'cubical'),
         channel_mode=getattr(args, 'channel_mode', None),
         channel_names=getattr(args, 'channel_names', None),
+        filtrations=getattr(args, 'filtrations', None) or 'intensity',
     )
     lbp_params = getattr(args, 'lbp_params', None)
     if lbp_params:
