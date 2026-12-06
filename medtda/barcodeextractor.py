@@ -53,6 +53,10 @@ class BarcodeExtractor:
         Whether to apply normalization.
     normalize_method : {'minmax', 'zscore', 'robust'}, default='minmax'
         Normalization method (only used if normalize=True).
+    normalize_region : {'roi', 'image', 'nonzero'}, default='roi'
+        Voxels the normalization statistics are computed from: the ROI, the
+        whole image (as PyRadiomics) or its non-zero voxels (e.g. the brain
+        of a skull-stripped MRI). See ``Preprocessor``.
     clip_percentiles : tuple of float, optional
         If provided, clip intensities to percentile range (lower, upper) before
         normalization. For example, (1, 99) clips to 1st and 99th percentiles.
@@ -130,7 +134,8 @@ class BarcodeExtractor:
         construction: str = 'T',
         max_dimension: int = -1,
         complex_type: str = 'cubical',
-        filtrations: Any = 'intensity'
+        filtrations: Any = 'intensity',
+        normalize_region: str = 'roi'
     ):
         """Initialize BarcodeExtractor with parameters."""
         # Initialize preprocessor with preprocessing parameters
@@ -143,7 +148,8 @@ class BarcodeExtractor:
             background_value=background_value,
             label=label,
             crop_to_roi=crop_to_roi,
-            roi_padding=roi_padding
+            roi_padding=roi_padding,
+            normalize_region=normalize_region
         )
         
         # Store PH computation parameters
@@ -250,7 +256,8 @@ class BarcodeExtractor:
         """
         self.preprocessor.set_window(window_center, window_width)
     
-    def set_normalize(self, enabled: bool, method: str = 'minmax') -> None:
+    def set_normalize(self, enabled: bool, method: str = 'minmax',
+                      region: Optional[str] = None) -> None:
         """
         Enable/disable normalization and set method.
         
@@ -260,8 +267,10 @@ class BarcodeExtractor:
             Whether to enable normalization.
         method : {'minmax', 'zscore', 'robust'}, default='minmax'
             Normalization method.
+        region : {'roi', 'image', 'nonzero'}, optional
+            Voxels the statistics are computed from. If None, kept as is.
         """
-        self.preprocessor.set_normalize(enabled, method)
+        self.preprocessor.set_normalize(enabled, method, region)
     
     def set_clip_percentiles(self, percentiles: Optional[Tuple[float, float]]) -> None:
         """

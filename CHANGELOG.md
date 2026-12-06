@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `normalize_region` ('roi', 'image', 'nonzero'; CLI `--normalize-region`): the voxels the
+  normalization statistics come from. 'image' and 'nonzero' use the whole image before
+  cropping (e.g. the brain of a skull-stripped MRI), keeping the contrast between the ROI
+  and the tissue around it. The default 'roi' keeps the previous behaviour.
+
+### Fixed
+- Automatic background value with z-score or robust normalization: -1 could lie inside the
+  ROI values; it is now 1 below the floor of the lowest ROI value when that is below -1
+  (min-max is unchanged).
+- `project.license` as an SPDX string (setuptools >= 77), without the deprecated licence classifier.
+
+### Added
 - Initial project structure
 - Core package infrastructure
 - Testing framework with pytest

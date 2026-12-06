@@ -21,6 +21,18 @@ _UNSET = object()
 _DICOM_FORMATS = ('.dcm', '.dicom', 'dicom_series')
 
 
+_NORMALIZE_REGIONS = ('roi', 'image', 'nonzero')
+
+
+def _check_normalize_region(region: str) -> str:
+    """Validate a normalize_region value."""
+    if region not in _NORMALIZE_REGIONS:
+        raise ValueError(
+            f"normalize_region must be one of {_NORMALIZE_REGIONS}. Got {region!r}."
+        )
+    return region
+
+
 class Preprocessor:
     """
     Standalone image preprocessor for inspection and validation.
@@ -44,14 +56,25 @@ class Preprocessor:
         - 'minmax': Scales to [0, 1] range
         - 'zscore': Z-score normalization (mean=0, std=1)
         - 'robust': Robust scaling using quantiles
+    normalize_region : {'roi', 'image', 'nonzero'}, default='roi'
+        Voxels the normalization statistics are computed from (only used if
+        normalize=True):
+        - 'roi': the ROI of the mask (the whole image without a mask)
+        - 'image': the whole image, before cropping (as PyRadiomics)
+        - 'nonzero': the non-zero voxels of the whole image, before cropping
+          (e.g. the brain of a skull-stripped MRI)
+        'image' and 'nonzero' keep the contrast between the ROI and the
+        tissue around it, which 'roi' removes.
     clip_percentiles : tuple of float, optional
         If provided, clip intensities to (lower, upper) percentiles before
         normalization. For example, (1, 99) removes extreme outliers.
+        The percentiles are taken over the normalize_region voxels.
         Only used if normalize=True.
     background_value : float or None, default=None
         Value to assign to background pixels when a mask is provided.
         If None, automatically determined:
-        - If normalize=True: -1 (below [0,1] range)
+        - If normalize=True: -1, or 1 below the floor of the lowest ROI
+          value if that is lower (z-score and robust values can be below -1)
         - If normalize=False and 2D: 0
         - If normalize=False and 3D/4D, or a DICOM file or series of any
           dimension: -3000 (below the CT Hounsfield range)
@@ -112,7 +135,8 @@ class Preprocessor:
         background_value: Optional[float] = None,
         label: Optional[int] = None,
         crop_to_roi: bool = True,
-        roi_padding: int = 1
+        roi_padding: int = 1,
+        normalize_region: str = 'roi'
     ):
         """Initialize preprocessor with parameters."""
         self.spacing = spacing
@@ -131,6 +155,7 @@ class Preprocessor:
                 f"normalize_method must be 'minmax', 'zscore', or 'robust'. "
                 f"Got '{normalize_method}'."
             )
+        self.normalize_region = _check_normalize_region(normalize_region)
     
     def set_spacing(self, spacing: Optional[Tuple[float, ...]]) -> None:
         """
@@ -156,7 +181,8 @@ class Preprocessor:
         """
         self.window = (window_center, window_width)
     
-    def set_normalize(self, enabled: bool, method: str = 'minmax') -> None:
+    def set_normalize(self, enabled: bool, method: str = 'minmax',
+                      region: Optional[str] = None) -> None:
         """
         Enable/disable normalization and set method.
         
@@ -166,13 +192,18 @@ class Preprocessor:
             Whether to enable normalization.
         method : {'minmax', 'zscore', 'robust'}, default='minmax'
             Normalization method.
+        region : {'roi', 'image', 'nonzero'}, optional
+            Voxels the statistics are computed from (see ``normalize_region``).
+            If None, the current region is kept.
         """
-        self.normalize = enabled
         if method not in ['minmax', 'zscore', 'robust']:
             raise ValueError(
                 f"normalize_method must be 'minmax', 'zscore', or 'robust'. "
                 f"Got '{method}'."
             )
+        if region is not None:
+            self.normalize_region = _check_normalize_region(region)
+        self.normalize = enabled
         self.normalize_method = method
     
     def set_clip_percentiles(self, percentiles: Optional[Tuple[float, float]]) -> None:
@@ -364,6 +395,16 @@ class Preprocessor:
                     
                     transforms.append(f'resample_{"x".join(map(str, target_spacing))}')
         
+        # Normalization statistics over the whole image are taken before cropping
+        reference = None
+        if self.normalize and self.normalize_region != 'roi':
+            reference = image_array
+            if self.normalize_region == 'nonzero':
+                reference = image_array[image_array != 0]
+            if self.window is not None:
+                center, width = self.window
+                reference = np.clip(reference, center - width / 2, center + width / 2)
+
         # 2. Crop to ROI (if mask is provided and crop_to_roi is enabled)
         if mask_array is not None and self.crop_to_roi:
             try:
@@ -403,7 +444,8 @@ class Preprocessor:
                 method=self.normalize_method,
                 mask=mask_array,
                 label=label,
-                clip_percentiles=self.clip_percentiles
+                clip_percentiles=self.clip_percentiles,
+                reference=reference
             )
             transforms.append(f'normalize_{self.normalize_method}')
         
@@ -418,7 +460,10 @@ class Preprocessor:
                 # A single DICOM slice is 2D but keeps the CT/HU default
                 is_dicom = img_metadata.get('format') in _DICOM_FORMATS
                 if self.normalize:
-                    actual_background_value = -1.0
+                    # Below every ROI value: z-score and robust values can be below -1
+                    roi_values = image_array[extract_label_from_mask(mask_array, label) > 0]
+                    lowest = float(np.min(roi_values)) if roi_values.size else 0.0
+                    actual_background_value = min(-1.0, float(np.floor(lowest)) - 1.0)
                 elif image_array.ndim == 2 and not is_dicom:
                     actual_background_value = 0.0
                 else:  # 3D or 4D, or DICOM
@@ -516,6 +561,7 @@ class Preprocessor:
             'window': self.window,
             'normalize': self.normalize,
             'normalize_method': self.normalize_method,
+            'normalize_region': self.normalize_region,
             'background_value': self.background_value,
             'label': self.label,
             'crop_to_roi': self.crop_to_roi,

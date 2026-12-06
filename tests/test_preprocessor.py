@@ -348,3 +348,84 @@ class TestPreprocessAndSave:
             # Check that default output file was created
             expected_path = Path(tmpdir) / "preprocessed_original.png"
             assert expected_path.exists()
+
+
+class TestNormalizeRegion:
+    """Tests for the voxels the normalization statistics come from."""
+
+    @staticmethod
+    def _image_and_mask():
+        """Brain-like image: zero outside, tissue 100, a brighter ROI 200-300."""
+        image = np.zeros((20, 20))
+        image[2:18, 2:18] = 100.0
+        image[8:12, 8:12] = np.linspace(200, 300, 16).reshape(4, 4)
+        mask = np.zeros((20, 20), dtype=np.uint8)
+        mask[8:12, 8:12] = 1
+        return image, mask
+
+    def test_default_is_roi(self):
+        assert Preprocessor().normalize_region == 'roi'
+        assert Preprocessor().get_preprocessing_info()['normalize_region'] == 'roi'
+
+    def test_invalid_region(self):
+        with pytest.raises(ValueError, match="normalize_region must be"):
+            Preprocessor(normalize_region='brain')
+        with pytest.raises(ValueError, match="normalize_region must be"):
+            Preprocessor().set_normalize(True, 'zscore', 'brain')
+
+    def test_set_normalize_region(self):
+        preprocessor = Preprocessor()
+        preprocessor.set_normalize(True, 'zscore', 'nonzero')
+        assert preprocessor.normalize_region == 'nonzero'
+        preprocessor.set_normalize(True, 'minmax')  # region kept
+        assert preprocessor.normalize_region == 'nonzero'
+
+    def test_roi_statistics(self):
+        image, mask = self._image_and_mask()
+        out, _ = Preprocessor(normalize=True, normalize_method='zscore').preprocess(image, mask)
+        roi = out[mask[7:13, 7:13] > 0]
+        assert np.isclose(roi.mean(), 0) and np.isclose(roi.std(), 1)
+
+    @pytest.mark.parametrize('region, reference', [
+        ('image', lambda image: image.ravel()),
+        ('nonzero', lambda image: image[image != 0]),
+    ])
+    def test_whole_image_statistics_before_cropping(self, region, reference):
+        image, mask = self._image_and_mask()
+        out, metadata = Preprocessor(normalize=True, normalize_method='zscore',
+                                     normalize_region=region).preprocess(image, mask)
+        values = reference(image)
+        expected = (image[8:12, 8:12] - values.mean()) / values.std()
+        assert out.shape == (6, 6)  # cropped with padding 1
+        assert np.allclose(out[1:5, 1:5], expected)
+        assert 'normalize_zscore' in metadata['transforms']
+
+    def test_whole_image_statistics_with_window(self):
+        image, mask = self._image_and_mask()
+        out, _ = Preprocessor(window=(150, 100), normalize=True,
+                              normalize_region='nonzero').preprocess(image, mask)
+        # The window (100-200) applies to the statistics too: min 100, max 200
+        assert np.allclose(out[1:5, 1:5], 1.0)
+
+    def test_whole_image_statistics_with_clipping(self):
+        image, mask = self._image_and_mask()
+        out, _ = Preprocessor(normalize=True, normalize_region='nonzero',
+                              clip_percentiles=(0, 95)).preprocess(image, mask)
+        upper = np.percentile(image[image != 0], 95)
+        assert np.isclose(out[1:5, 1:5].max(), 1.0)
+        assert np.isclose(out[1, 1], (200 - 100) / (upper - 100))
+
+    @pytest.mark.parametrize('method', ['zscore', 'robust'])
+    def test_background_below_roi_values(self, method):
+        image, mask = self._image_and_mask()
+        image[8, 8] = -500.0  # far below the rest of the ROI
+        out, metadata = Preprocessor(normalize=True, normalize_method=method).preprocess(image, mask)
+        roi = out[mask[7:13, 7:13] > 0]
+        assert metadata['background_value'] < roi.min()
+        assert metadata['background_value'] == np.floor(roi.min()) - 1
+        assert np.all(out[mask[7:13, 7:13] == 0] == metadata['background_value'])
+
+    def test_background_minmax_unchanged(self):
+        image, mask = self._image_and_mask()
+        _, metadata = Preprocessor(normalize=True).preprocess(image, mask)
+        assert metadata['background_value'] == -1.0

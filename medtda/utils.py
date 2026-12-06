@@ -178,7 +178,8 @@ def normalize_image(
     method: str = 'minmax',
     mask: Optional[np.ndarray] = None,
     label: Optional[int] = None,
-    clip_percentiles: Optional[Tuple[float, float]] = None
+    clip_percentiles: Optional[Tuple[float, float]] = None,
+    reference: Optional[np.ndarray] = None
 ) -> np.ndarray:
     """
     Normalize image array.
@@ -202,7 +203,11 @@ def normalize_image(
         If provided, clip values to (lower_percentile, upper_percentile) 
         before normalization. For example, (1, 99) clips to 1st and 99th 
         percentiles, removing extreme outliers.
-        
+    reference : numpy.ndarray, optional
+        Intensity values the statistics (and clipping percentiles) are
+        computed from, e.g. the whole image before cropping. Takes
+        precedence over ``mask``.
+
     Returns
     -------
     numpy.ndarray
@@ -225,7 +230,10 @@ def normalize_image(
         )
 
     # Select region for computing statistics
-    if mask is not None:
+    values: np.ndarray
+    if reference is not None:
+        values = np.asarray(reference, dtype=np.float64).ravel()
+    elif mask is not None:
         # Extract binary mask for specified label
         binary_mask = extract_label_from_mask(mask, label)
         values = image_array[binary_mask > 0]
@@ -248,7 +256,9 @@ def normalize_image(
         upper_val = np.percentile(values, upper_p)
         clipped_image = np.clip(clipped_image, lower_val, upper_val)
         # Recompute values after clipping for normalization
-        if mask is not None:
+        if reference is not None:
+            values = np.clip(values, lower_val, upper_val)
+        elif mask is not None:
             values = clipped_image[binary_mask > 0]
         else:
             values = clipped_image.ravel()

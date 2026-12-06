@@ -184,6 +184,16 @@ For batch mode, CSV file should have columns: id, image_path, mask_path
     )
     
     preproc_group.add_argument(
+        '--normalize-region',
+        type=str,
+        choices=['roi', 'image', 'nonzero'],
+        default='roi',
+        help='Voxels the normalization statistics are computed from: the ROI (default), '
+             'the whole image (as PyRadiomics) or its non-zero voxels (e.g. the brain of a '
+             'skull-stripped MRI). Only used if --normalize is set.'
+    )
+    
+    preproc_group.add_argument(
         '--background-value',
         type=float,
         default=None,
@@ -517,6 +527,10 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
     if args.normalize_method == 'minmax' and 'normalize_method' in preprocessing:
         # Only override if still at default
         args.normalize_method = preprocessing.get('normalize_method', 'minmax')
+    
+    if args.normalize_region == 'roi' and 'normalize_region' in preprocessing:
+        # Only override if still at default
+        args.normalize_region = preprocessing.get('normalize_region', 'roi')
     
     if args.background_value is None and 'background_value' in preprocessing:
         args.background_value = preprocessing.get('background_value')
@@ -873,6 +887,7 @@ def save_config(args: argparse.Namespace, output_path: Path) -> None:
         'preprocessing': {
             'normalize': args.normalize,
             'normalize_method': args.normalize_method,
+            'normalize_region': args.normalize_region,
             'spacing': args.spacing,
             'window': list(args.window) if args.window else None,
             'crop_roi': args.crop_roi,
@@ -950,6 +965,7 @@ def _build_extractor(args: argparse.Namespace) -> FeatureExtractor:
         window=window,
         normalize=args.normalize,
         normalize_method=args.normalize_method,
+        normalize_region=getattr(args, 'normalize_region', 'roi'),
         background_value=args.background_value,
         label=args.label,
         crop_to_roi=args.crop_roi,
@@ -1036,6 +1052,7 @@ def process_single_file(args: argparse.Namespace) -> int:
                 print(f"  Normalize: {args.normalize}")
                 if args.normalize:
                     print(f"  Normalization method: {args.normalize_method}")
+                    print(f"  Normalization region: {args.normalize_region}")
                 if args.spacing:
                     print(f"  Target spacing: {args.spacing}")
                 if args.window:
@@ -1159,6 +1176,7 @@ def process_batch(args: argparse.Namespace) -> int:
                 print(f"  Normalize: {args.normalize}")
                 if args.normalize:
                     print(f"  Normalization method: {args.normalize_method}")
+                    print(f"  Normalization region: {args.normalize_region}")
                 if args.spacing:
                     print(f"  Target spacing: {args.spacing}")
                 print(f"\nPersistent Homology:")
