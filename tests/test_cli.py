@@ -183,6 +183,32 @@ class TestConfigLoading:
         assert merged.spacing == [1.0, 1.0, 2.0]
         assert merged.workers == 4
     
+    def test_merge_config_crop_roi(self, sample_config_dict):
+        """crop_roi from the config file is applied; --no-crop-roi takes precedence."""
+        parser = create_parser()
+        sample_config_dict['preprocessing']['crop_roi'] = False
+        args = parser.parse_args(['image.nii.gz', '--output-dir', './output'])
+        assert merge_config_with_args(sample_config_dict, args).crop_roi is False
+
+        sample_config_dict['preprocessing']['crop_roi'] = True
+        args = parser.parse_args(['image.nii.gz', '--output-dir', './output', '--no-crop-roi'])
+        assert merge_config_with_args(sample_config_dict, args).crop_roi is False
+
+        del sample_config_dict['preprocessing']['crop_roi']
+        args = parser.parse_args(['image.nii.gz', '--output-dir', './output'])
+        assert merge_config_with_args(sample_config_dict, args).crop_roi is True
+
+    def test_saved_config_keeps_crop_roi(self, temp_dir):
+        """A saved configuration with cropping disabled keeps it disabled when reused."""
+        parser = create_parser()
+        args = parser.parse_args(['image.nii.gz', '--output-dir', str(temp_dir), '--no-crop-roi'])
+        config_path = temp_dir / 'config.yaml'
+        save_config(args, config_path)
+
+        reused = parser.parse_args(['image.nii.gz', '--output-dir', str(temp_dir)])
+        reused = merge_config_with_args(load_config(str(config_path)), reused)
+        assert reused.crop_roi is False
+
     def test_cli_overrides_config(self, sample_config_dict):
         """Test that CLI args override config values."""
         parser = create_parser()

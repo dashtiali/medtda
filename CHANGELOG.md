@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Diagram kernels are exact for empty diagrams.
 - HED deconvolution is scaled by the source data type.
 - CT background value for single-slice DICOM images.
+- `crop_roi` in a configuration file (including a reused `batch_config.yaml`) is now applied;
+  it was ignored, so cropping stayed on.
 - Automatic background value with z-score or robust normalization: -1 could lie inside the
   ROI values; it is now 1 below the floor of the lowest ROI value when that is below -1
   (min-max is unchanged).

@@ -539,6 +539,10 @@ def merge_config_with_args(config: Dict[str, Any], args: argparse.Namespace) -> 
         # Only override if still at default
         args.label = preprocessing.get('label', None)
     
+    if args.crop_roi and preprocessing.get('crop_roi') is not None:
+        # Only override if still at default (enabled); --no-crop-roi takes precedence
+        args.crop_roi = bool(preprocessing['crop_roi'])
+
     if args.roi_padding == 1 and 'roi_padding' in preprocessing:
         # Only override if still at default
         args.roi_padding = preprocessing.get('roi_padding', 1)
