@@ -15,7 +15,7 @@ The ``FeatureExtractor`` class is the main high-level interface for extracting t
 Overview
 ========
 
-``FeatureExtractor`` combines preprocessing, persistent homology computation, and vectorization into a single convenient interface. It is the recommended entry point for most users.
+``FeatureExtractor`` combines preprocessing, persistent homology computation, and vectorization into a single convenient interface. 
 
 **Key Features:**
 
@@ -48,7 +48,8 @@ Process an image with a binary mask::
 
     extractor = FeatureExtractor(
         normalize=True,
-       vectorization_method='PersImage'
+        vectorization_method='PersImage'
+    )
     features = extractor.execute(
         image='path/to/image.nii.gz',
         mask='path/to/mask.nii.gz'
@@ -67,7 +68,8 @@ Extract features using multiple methods simultaneously::
     ])
 
     features = extractor.execute('image.nii.gz')
-    # features is a dict with keys like: 'PersStats_H0_mean', 'BettiCurve_H0_f0', etc.
+    # features is a flat dict with keys like:
+    # 'PersStats_H0_births_mean', 'BettiCurve_H0_f0', 'PersImage_H0_f0', ...
 
 Class Documentation
 ===================
@@ -81,231 +83,84 @@ Class Documentation
 Constructor Parameters
 ======================
 
-Preprocessing Parameters
-------------------------
+Every parameter is described in the class documentation above; this table groups them.
 
 .. list-table::
-   :widths: 20 20 60
+   :widths: 22 78
    :header-rows: 1
 
-   * - Parameter
-     - Type
-     - Description
-   * - ``spacing``
-     - tuple or None
-     - Target voxel spacing for resampling (e.g., ``(1.0, 1.0, 1.0)``)
-   * - ``window``
-     - tuple or None
-     - Windowing as ``(center, width)`` for CT images
-   * - ``normalize``
-     - bool
-     - Enable intensity normalization (default: ``False``)
-   * - ``normalize_method``
-     - str
-     - Normalization method: ``'minmax'``, ``'zscore'``, or ``'robust'`` (default: ``'minmax'``)
-   * - ``clip_percentiles``
-     - tuple or None
-     - Clip intensities to ``(lower, upper)`` percentiles before normalization (default: ``None``)
-   * - ``background_value``
-     - float or None
-     - Background pixel value (auto-detected if ``None``)
-   * - ``label``
-     - int or None
-     - Extract specific label from multi-label mask (default: ``1``)
-   * - ``crop_to_roi``
-     - bool
-     - Crop to ROI bounding box (default: ``True``)
-   * - ``roi_padding``
-     - int
-     - Padding around ROI in pixels (default: ``1``)
+   * - Group
+     - Parameters
+   * - Preprocessing (:doc:`preprocessor`)
+     - ``spacing``, ``window``, ``normalize``, ``normalize_method``, ``normalize_region``,
+       ``clip_percentiles``, ``background_value``, ``label``, ``crop_to_roi``, ``roi_padding``
+   * - Persistent homology (:doc:`barcodeextractor`)
+     - ``filtration_type``, ``construction``, ``max_dimension``, ``filtrations``
+       (:doc:`filtrations`), ``complex_type`` (``'cubical'`` or ``'lbp_rips'``, :doc:`lbp`)
+   * - Vectorization (:doc:`vectorizers`)
+     - ``vectorization_method``, ``random_state``, ``return_barcodes``
+   * - Colour and multi-channel images (:doc:`channels`)
+     - ``channel_mode`` (``None``, ``'rgb'`` or ``'hed'``), ``channel_names``
+   * - Additional features
+     - ``ect_features`` (:doc:`euler`), ``spectral_features`` (:doc:`spectral`)
 
-Persistent Homology Parameters
--------------------------------
+Changed in 0.2.0: the default ``label`` is ``None`` (any non-zero mask value is foreground)
+instead of ``1``.
+
+Methods at a Glance
+===================
 
 .. list-table::
-   :widths: 20 20 60
+   :widths: 30 70
    :header-rows: 1
 
-   * - Parameter
-     - Type
-     - Description
-   * - ``filtration_type``
-     - str
-     - ``'sublevel'`` or ``'superlevel'`` (default: ``'sublevel'``)
-   * - ``construction``
-     - str
-     - Cubical complex construction: ``'T'`` or ``'V'`` (default: ``'T'``)
-   * - ``max_dimension``
-     - int
-     - Maximum homology dimension, ``-1`` for auto (default: ``-1``)
+   * - Task
+     - Methods
+   * - Extract
+     - ``execute``, ``extract_barcodes``, ``vectorize_barcodes``, ``extract_persistence_pairs``
+   * - Fit on training data
+     - ``fit``, ``fit_barcodes``, ``save_fitted_models``, ``load_fitted_models``
+   * - Choose vectorization methods
+     - ``set_vectorization_method``, ``enable_vectorization_methods``,
+       ``enable_all_vectorization_methods``, ``disable_vectorization_method``,
+       ``set_vectorization_params``, ``get_enabled_vectorization_methods``,
+       ``get_vectorization_params``
+   * - Change settings
+     - ``set_*`` methods for most constructor parameters (e.g. ``set_normalize``,
+       ``set_filtrations``, ``set_channels``), ``set_lbp_params``,
+       ``set_ect_params``, ``set_spectral_params``, ``get_settings``
 
-Vectorization Parameters
--------------------------
+Fitting on Training Data
+========================
 
-.. list-table::
-   :widths: 20 20 60
-   :header-rows: 1
+Grid-based vectorizers need a range shared by all images, and learned vectorizers
+(ATOL, template functions, codebooks) need a model. ``fit()`` computes both from
+training images (``fit_barcodes()`` from precomputed barcodes); values you set yourself
+are kept. Fit on the training set only, then extract features for every set::
 
-   * - Parameter
-     - Type
-     - Description
-   * - ``vectorization_method``
-     - str or list
-     - Vectorization method(s) to use (default: ``'PersStats'``)
-   * - ``return_barcodes``
-     - bool
-     - Return raw barcodes with features (default: ``False``)
+    extractor = FeatureExtractor(normalize=True,
+                                 vectorization_method=['PersImage', 'Atol'])
+    extractor.fit(train_images, train_masks)
+    extractor.save_fitted_models('fitted_models.pkl')
 
-Valid vectorization methods:
+    X_test = [extractor.execute(img, msk) for img, msk in zip(test_images, test_masks)]
 
-* ``'PersStats'`` - Statistical summaries
-* ``'BettiCurve'`` - Betti numbers over filtration
-* ``'PersImage'`` - 2D histogram representation
-* ``'PersLandscape'`` - Functional landscape
-* ``'PersSilhouette'`` - Average landscape
-* ``'EntropySummary'`` - Information-theoretic features
-* ``'PersLifespan'`` - Lifespan distribution
-* ``'PersTropicalCoordinates'`` - Tropical algebra
+    # Later, or in another process
+    extractor.load_fitted_models('fitted_models.pkl')
 
-Methods
-=======
+.. warning::
+   ``load_fitted_models`` reads a pickle file, which can run arbitrary code.
+   Only load files you created or obtained from a trusted source.
 
-execute
--------
+Feature Names
+=============
 
-.. automethod:: medtda.FeatureExtractor.execute
-   :noindex:
-
-**Signature:**
-
-.. code-block:: python
-
-   def execute(
-       self,
-       image: Union[str, Path, np.ndarray],
-       mask: Union[str, Path, np.ndarray, None] = None
-   ) -> Union[Dict[str, np.ndarray], Tuple[Dict[str, np.ndarray], Dict[int, np.ndarray]]]
-
-**Parameters:**
-
-* **image** (*str, Path, or np.ndarray*) - Input image (file path or array)
-* **mask** (*str, Path, np.ndarray, or None*) - Optional binary mask
-
-**Returns:**
-
-* **features** (*dict*) - Dictionary mapping feature names to values.
-  Keys follow format: '{method}_{dimension}_{feature}' for dict-based methods
-  or '{method}_{dimension}_f{i}' for array-based methods.
-* **OR (features, barcodes)** (*tuple*) - If ``return_barcodes=True``
-
-**Example:**
-
-::
-
-    extractor = FeatureExtractor(
-        normalize=True,
-        vectorization_method='PersImage',
-        return_barcodes=True
-    )
-
-    features, barcodes = extractor.execute('image.nii.gz', mask='mask.nii.gz')
-    
-    # features is a dict: {'PersImage_H0_f0': 0.12, 'PersImage_H0_f1': 0.45, ...}
-    # barcodes is a dict: {0: array([[b,d],...]), 1: array([[b,d],...])}
-
-set_vectorization_method
--------------------------
-
-.. automethod:: medtda.FeatureExtractor.set_vectorization_method
-   :noindex:
-
-Change the vectorization method and its parameters.
-
-**Signature:**
-
-.. code-block:: python
-
-   def set_vectorization_method(self, method: str, **params) -> None
-
-**Parameters:**
-
-* **method** (*str*) - Vectorization method name
-* **params** - Method-specific parameters
-
-**Example:**
-
-::
-
-    extractor = FeatureExtractor()
-    
-    # Change to persistence image with custom parameters
-    extractor.set_vectorization_method(
-        'PersImage',
-        resolution=50,
-        bandwidth=0.1
-    )
-
-enable_vectorization_methods
------------------------------
-
-.. automethod:: medtda.FeatureExtractor.enable_vectorization_methods
-   :noindex:
-
-Enable multiple vectorization methods.
-
-**Signature:**
-
-.. code-block:: python
-
-   def enable_vectorization_methods(self, methods: List[str]) -> None
-
-**Parameters:**
-
-* **methods** (*list of str*) - List of vectorization method names
-
-**Example:**
-
-::
-
-    extractor = FeatureExtractor()
-    extractor.enable_vectorization_methods([
-        'PersStats',
-        'BettiCurve',
-        'PersImage'
-    ])
-    
-    features = extractor.execute('image.nii.gz')
-    # Returns dict with 3 keys
-
-set_vectorization_params
--------------------------------
-
-.. automethod:: medtda.FeatureExtractor.set_vectorization_params
-   :noindex:
-
-Configure parameters for a specific vectorization method when using multiple methods.
-
-**Signature:**
-
-.. code-block:: python
-
-   def set_vectorization_params(self, method: str, **params) -> None
-
-**Parameters:**
-
-* **method** (*str*) - Vectorization method name
-* **params** - Method-specific parameters
-
-**Example:**
-
-::
-
-    extractor = FeatureExtractor()
-    extractor.enable_vectorization_methods(['BettiCurve', 'PersImage'])
-    
-    # Configure individual method parameters
-    extractor.set_vectorization_params('BettiCurve', resolution=200)
-    extractor.set_vectorization_params('PersImage', resolution=30)
+``execute`` returns a flat dictionary. Keys are ``{method}_{dimension}_{name}`` for
+methods that return named values (``PersStats_H0_births_mean``) and
+``{method}_{dimension}_f{i}`` for arrays (``PersImage_H1_f0``). ``EulerCharacteristicCurve`` combines all
+dimensions, so its keys have no dimension (``EulerCharacteristicCurve_f0``). With several
+filtrations, channels or LBP landmark sets, their label is added after the method
+name, e.g. ``PersStats_distance_H0_births_mean`` or ``PersStats_H_H0_births_mean``.
 
 Complete Example
 ================
@@ -350,7 +205,7 @@ Advanced Usage with All Options
     h1_barcode = barcodes['H1']  # Loops/tunnels
     h2_barcode = barcodes['H2']  # Voids/cavities
 
-    print(f"Feature vector shape: {pi_features.shape}")
+    print(f"Number of features: {len(features)}")
     print(f"H1 features: {len(h1_barcode)} persistence pairs")
 
 Multi-Method Extraction
@@ -389,5 +244,6 @@ See Also
 * :doc:`preprocessor` - Preprocessing details
 * :doc:`barcodeextractor` - Raw barcode extraction
 * :doc:`vectorizers` - Vectorization methods
+* :doc:`barcodevectorizer` - Vectorization of precomputed barcodes
 * :doc:`../user_guide` - User guide and tutorials
 * :doc:`../quickstart` - Quick start examples

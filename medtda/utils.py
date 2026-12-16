@@ -39,6 +39,7 @@ def resample_image(
         Target voxel spacing (x, y, z) or (x, y, z, t).
     interpolator : {'linear', 'nearest', 'bspline'}, default='linear'
         Interpolation method:
+
         - 'linear': Linear interpolation (good for images)
         - 'nearest': Nearest neighbor (good for masks/labels)
         - 'bspline': B-spline interpolation (smooth but slower)
@@ -190,6 +191,7 @@ def normalize_image(
         Input image array to normalize.
     method : {'minmax', 'zscore', 'robust'}, default='minmax'
         Normalization method:
+
         - 'minmax': Min-max scaling to [0, 1]
         - 'zscore': Z-score normalization (mean=0, std=1)
         - 'robust': Robust scaling using median and IQR
@@ -415,6 +417,7 @@ def get_image_statistics(
     -------
     dict
         Dictionary containing:
+
         - 'min': Minimum value
         - 'max': Maximum value
         - 'mean': Mean value
@@ -482,6 +485,7 @@ def crop_to_roi(
         Cropped mask array.
     crop_info : dict
         Dictionary containing cropping information:
+
         - 'bbox': Tuple of slices defining the bounding box
         - 'original_shape': Original image shape
         - 'cropped_shape': Shape after cropping

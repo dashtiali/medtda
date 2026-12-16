@@ -28,38 +28,14 @@ Core Theory
    
    **Original paper on computing persistent homology efficiently.**
 
-.. [Carls2009] Carlsson, G. (2009).
-   Topology and data.
-   *Bulletin of the American Mathematical Society*, 46(2), 255-308.
-   
-   **Influential survey paper on topological data analysis.**
-
-.. [Ghris2008] Ghrist, R. (2008).
-   Barcodes: the persistent topology of data.
-   *Bulletin of the American Mathematical Society*, 45(1), 61-75.
-   
-   **Introduction to persistence barcodes and their interpretation.**
-
 Computational Methods
 ---------------------
-
-.. [Bauer2021] Bauer, U. (2021).
-   Ripser: efficient computation of Vietoris-Rips persistence barcodes.
-   *Journal of Applied and Computational Topology*, 5(3), 391-423.
-   
-   **Efficient algorithm for computing persistence, basis for Ripser library.**
 
 .. [Maria2014] Maria, C., Boissonnat, J. D., Glisse, M., & Yvinec, M. (2014).
    The Gudhi library: Simplicial complexes and persistent homology.
    *International Congress on Mathematical Software*, 167-174.
    
-   **GUDHI library - core computational engine used by MedTDA.**
-
-.. [Morozov2008] Morozov, D. (2008).
-   Homological illusions of persistence and stability.
-   PhD Thesis, Duke University.
-   
-   **Theoretical foundations for stability of persistence diagrams.**
+   **GUDHI library - used by MedTDA for vectorization, Rips complexes and diagram distances.**
 
 Vectorization Methods
 =====================
@@ -82,11 +58,6 @@ Persistence Images
    
    **Original persistence images paper - key vectorization method.**
 
-.. [Perea2018] Perea, J. A., & Harer, J. (2018).
-   Sliding windows and persistence: An application of topological methods to signal analysis.
-   *Foundations of Computational Mathematics*, 15(3), 799-838.
-   
-   **Applications of persistence to time series and signals.**
 
 Persistence Landscapes
 ----------------------
@@ -108,7 +79,7 @@ Other Vectorizations
 
 .. [Chung2022] Chung, Y. M., & Lawson, A. (2022).
    Persistence curves: A canonical framework for summarizing persistence diagrams.
-   *Advances in Computational Mathematics*, 48(1), 1-42.
+   *Advances in Computational Mathematics*, 48(1), 6.
    
    **Unified framework for persistence-based vectorizations.**
 
@@ -124,125 +95,49 @@ Other Vectorizations
    
    **Weighted Gaussian kernels for persistence.**
 
-Medical Imaging Applications
-=============================
-
-General Medical Imaging TDA
-----------------------------
+.. [Kalisnik2019] Kališnik, S. (2019).
+   Tropical coordinates on the space of persistence barcodes.
+   *Foundations of Computational Mathematics*, 19(1), 101-129.
+   
+   **Tropical coordinates used by** ``persistence_tropical_coordinates``.
 
 .. [Adcock2016] Adcock, A., Carlsson, E., & Carlsson, G. (2016).
    The ring of algebraic functions on persistence bar codes.
    *Homology, Homotopy and Applications*, 18(1), 381-402.
    
-   **Algebraic methods for analyzing persistence barcodes.**
+   **Algebraic functions on barcodes, used by** ``carlsson_coordinates``.
 
-.. [Clough2020] Clough, J. R., Byrne, N., Oksuz, I., et al. (2020).
-   A topological loss function for deep-learning based image segmentation using persistent homology.
-   *IEEE Transactions on Pattern Analysis and Machine Intelligence*, 44(12), 8766-8778.
-   
-   **Using persistent homology as a loss function for segmentation.**
+.. [Richardson2014] Richardson, E., & Werman, M. (2014).
+   Efficient classification using the Euler characteristic.
+   *Pattern Recognition Letters*, 49, 99-106.
 
-.. [Qaiser2019] Qaiser, T., Sirinukunwattana, K., Nakane, K., et al. (2019).
-   Persistent homology for fast tumor segmentation in whole slide histology images.
-   *Procedia Computer Science*, 90, 119-124.
-   
-   **Application to histopathology image analysis.**
+.. [DiFabio2015] Di Fabio, B., & Ferri, M. (2015).
+   Comparing persistence diagrams through complex vectors.
+   *Image Analysis and Processing - ICIAP 2015*, LNCS 9279, 294-305.
 
-Brain Imaging
--------------
+.. [Carriere2015] Carrière, M., Oudot, S. Y., & Ovsjanikov, M. (2015).
+   Stable topological signatures for points on 3D shapes.
+   *Computer Graphics Forum*, 34(5), 1-12.
 
-.. [Chung2018] Chung, M. K., Villalta-Gil, V., Lee, H., et al. (2018).
-   Exact topological inference for paired brain networks via persistent homology.
-   *International Conference on Information Processing in Medical Imaging*, 299-310.
-   
-   **Persistent homology for brain connectivity networks.**
+.. [Royer2021] Royer, M., Chazal, F., Levrard, C., Umeda, Y., & Ike, Y. (2021).
+   ATOL: Measure vectorization for automatic topologically-oriented learning.
+   *Proceedings of AISTATS 2021*, PMLR 130, 1000-1008.
 
-.. [Lee2019] Lee, H., Chung, M. K., Kang, H., et al. (2019).
-   Persistent brain network homology from the perspective of dendrogram.
-   *IEEE Transactions on Medical Imaging*, 31(12), 2267-2277.
-   
-   **Brain network analysis using persistent homology.**
+.. [Perea2023] Perea, J. A., Munch, E., & Khasawneh, F. A. (2023).
+   Approximating continuous functions on persistence diagrams using template functions.
+   *Foundations of Computational Mathematics*, 23, 1215-1272.
 
-.. [Songdechakraiwut2021] Songdechakraiwut, T., Shen, L., & Chung, M. K. (2021).
-   Topological learning and its application to multimodal brain network integration.
-   *International Conference on Medical Image Computing and Computer-Assisted Intervention*, 166-176.
-   
-   **Multimodal brain imaging integration with TDA.**
+.. [Tymochko2019] Tymochko, S., Munch, E., & Khasawneh, F. A. (2019).
+   Adaptive partitioning for template functions on persistence diagrams.
+   *18th IEEE International Conference on Machine Learning and Applications (ICMLA)*,
+   1227-1234.
 
-Tumor and Lesion Analysis
---------------------------
-
-.. [Li2021] Li, L., Hoiem, D., & Liang, Z. P. (2021).
-   Topology-preserving deep image segmentation.
-   *Advances in Neural Information Processing Systems*, 34, 5658-5669.
-   
-   **Topology-aware segmentation for medical images.**
-
-.. [Qaiser2018] Qaiser, T., Tsang, Y. W., Taniyama, D., et al. (2018).
-   Fast and accurate tumor segmentation of histology images using persistent homology and deep convolutional features.
-   *Medical Image Analysis*, 55, 1-14.
-   
-   **Combining deep learning with persistent homology.**
-
-.. [Lawson2019] Lawson, P., Sholl, A. B., Brown, J. Q., et al. (2019).
-   Persistent homology for the quantitative prediction of bladder cancer cells.
-   *Computer Methods in Biomechanics and Biomedical Engineering: Imaging & Visualization*, 7(4), 374-384.
-   
-   **Cancer cell characterization using persistent homology.**
-
-Vascular Imaging
-----------------
-
-.. [Bendich2016] Bendich, P., Marron, J. S., Miller, E., et al. (2016).
-   Persistent homology analysis of brain artery trees.
-   *The Annals of Applied Statistics*, 10(1), 198-218.
-   
-   **Analyzing brain vasculature with persistent homology.**
-
-.. [Garside2021] Garside, V. C., Pryse, K. M., Elson, E. L., & Genin, G. M. (2021).
-   Using persistent homology to quantify a diagonalization of cellular forces.
-   *Experimental Mechanics*, 61(7), 1117-1134.
-   
-   **Vascular network analysis.**
-
-Cardiac Imaging
----------------
-
-.. [Byrne2020] Byrne, N., Clough, J. R., Valverde, I., et al. (2020).
-   A persistent homology-based topological loss for CNN-based multiclass segmentation of CMR.
-   *IEEE Transactions on Medical Imaging*, 1-1.
-   
-   **Cardiac MRI segmentation with topological constraints.**
-
-.. [Qaiser2022] Qaiser, T., Lee, C. Y., Vandenberghe, M., et al. (2022).
-   Learning where to see: A novel attention model for automated immunohistochemical scoring.
-   *IEEE Transactions on Medical Imaging*, 38(11), 2620-2631.
-   
-   **Cardiac tissue analysis.**
+.. [Zielinski2021] Zieliński, B., Lipiński, M., Juda, M., Zeppelzauer, M., & Dłotko, P. (2021).
+   Persistence codebooks for topological data analysis.
+   *Artificial Intelligence Review*, 54, 1969-2009.
 
 Statistical Analysis
 ====================
-
-Statistical Methods for Persistence
-------------------------------------
-
-.. [Fasy2014] Fasy, B. T., Lecci, F., Rinaldo, A., et al. (2014).
-   Confidence sets for persistence diagrams.
-   *The Annals of Statistics*, 42(6), 2301-2339.
-   
-   **Statistical inference on persistence diagrams.**
-
-.. [Robinson2017] Robinson, A., & Turner, K. (2017).
-   Hypothesis testing for topological data analysis.
-   *Journal of Applied and Computational Topology*, 1(2), 241-261.
-   
-   **Hypothesis testing framework for TDA.**
-
-.. [Chazal2017] Chazal, F., Fasy, B. T., Lecci, F., et al. (2017).
-   Robust topological inference: Distance to a measure and kernel distance.
-   *Journal of Machine Learning Research*, 18(159), 1-40.
-   
-   **Robust methods for topological inference.**
 
 Distance and Stability
 ----------------------
@@ -259,44 +154,67 @@ Distance and Stability
    
    **Efficient computation of Wasserstein distance.**
 
+.. [Chazal2009] Chazal, F., Cohen-Steiner, D., Glisse, M., Guibas, L. J., & Oudot, S. Y. (2009).
+   Proximity of persistence modules and their diagrams.
+   *Proceedings of the 25th Annual Symposium on Computational Geometry*, 237-246.
+
+.. [Lesnick2015] Lesnick, M. (2015).
+   The theory of the interleaving distance on multidimensional persistence modules.
+   *Foundations of Computational Mathematics*, 15(3), 613-650.
+
 Machine Learning with TDA
 ==========================
-
-Deep Learning Integration
---------------------------
-
-.. [Hofer2017] Hofer, C., Kwitt, R., Niethammer, M., & Uhl, A. (2017).
-   Deep learning with topological signatures.
-   *Advances in Neural Information Processing Systems*, 30.
-   
-   **Integrating persistent homology with deep neural networks.**
-
-.. [Moor2020] Moor, M., Horn, M., Rieck, B., & Borgwardt, K. (2020).
-   Topological autoencoders.
-   *International Conference on Machine Learning*, 7045-7054.
-   
-   **Autoencoders with topological constraints.**
-
-.. [Clough2022] Clough, J. R., Oksuz, I., Puyol-Anton, E., et al. (2022).
-   Global and local interpretability for cardiac MRI classification.
-   *International Conference on Medical Image Computing and Computer-Assisted Intervention*, 656-664.
-   
-   **Interpretability using topological features.**
 
 Feature Learning
 ----------------
 
-.. [Carriere2020] Carrière, M., Cuturi, M., & Oudot, S. (2020).
+.. [Carriere2017] Carrière, M., Cuturi, M., & Oudot, S. (2017).
    Sliced Wasserstein kernel for persistence diagrams.
    *International Conference on Machine Learning*, 664-673.
    
    **Efficient kernels for machine learning with persistence diagrams.**
 
-.. [Chevyrev2018] Chevyrev, I., Nanda, V., & Oberhauser, H. (2018).
-   Persistence paths and signature features in topological data analysis.
-   *IEEE Transactions on Pattern Analysis and Machine Intelligence*, 42(1), 192-202.
-   
-   **Signature methods for topological features.**
+.. [Le2018] Le, T., & Yamada, M. (2018).
+   Persistence Fisher kernel: a Riemannian manifold kernel for persistence diagrams.
+   *Advances in Neural Information Processing Systems 31 (NeurIPS 2018)*.
+
+Shape and Spectral Features
+===========================
+
+.. [Crawford2020] Crawford, L., Monod, A., Chen, A. X., Mukherjee, S., & Rabadán, R. (2020).
+   Predicting clinical outcomes in glioblastoma: an application of topological and
+   functional data analysis. *Journal of the American Statistical Association*,
+   115(531), 1139-1150.
+
+.. [Turner2014] Turner, K., Mukherjee, S., & Boyer, D. M. (2014).
+   Persistent homology transform for modeling shapes and surfaces.
+   *Information and Inference: A Journal of the IMA*, 3(4), 310-344.
+
+.. [RibandoGros2024] Ribando-Gros, E., Wang, R., Chen, J., Tong, Y., & Wei, G.-W. (2024).
+   Combinatorial and Hodge Laplacians: similarities and differences.
+   *SIAM Review*, 66(3), 575-601.
+
+.. [Su2024] Su, Z., Tong, Y., & Wei, G.-W. (2024).
+   Persistent de Rham-Hodge Laplacians in Eulerian representation for manifold
+   topological learning. *AIMS Mathematics*, 9(10), 27438-27470.
+
+Filtrations and Point Clouds
+============================
+
+.. [Garin2019] Garin, A., & Tauzin, G. (2019).
+   A topological "reading" lesson: classification of MNIST using TDA.
+   *18th IEEE International Conference on Machine Learning and Applications (ICMLA)*,
+   1551-1556.
+
+.. [Ojala2002] Ojala, T., Pietikäinen, M., & Mäenpää, T. (2002).
+   Multiresolution gray-scale and rotation invariant texture classification with local
+   binary patterns. *IEEE Transactions on Pattern Analysis and Machine Intelligence*,
+   24(7), 971-987.
+
+.. [Zhao2007] Zhao, G., & Pietikäinen, M. (2007).
+   Dynamic texture recognition using local binary patterns with an application to facial
+   expressions. *IEEE Transactions on Pattern Analysis and Machine Intelligence*, 29(6),
+   915-928.
 
 Software and Tools
 ==================
@@ -309,49 +227,10 @@ Core Libraries
    GUDHI Editorial Board, 2015.
    https://gudhi.inria.fr/
    
-   **Main computational library used by MedTDA.**
-
-.. [Ripser] Bauer, U.
-   *Ripser: Efficient computation of Vietoris-Rips persistence barcodes*.
-   https://github.com/Ripser/ripser
-   
-   **Fast persistence computation library.**
-
-.. [Dionysus] Morozov, D.
-   *Dionysus 2*.
-   https://mrzv.org/software/dionysus2/
-   
-   **Python library for persistent homology.**
-
-.. [Giotto-TDA] Tauzin, G., Lupo, U., Tunstall, L., et al. (2021).
-   giotto-tda: A topological data analysis toolkit for machine learning and data exploration.
-   *Journal of Machine Learning Research*, 22(39), 1-6.
-   
-   **TDA library for machine learning.**
-
-Visualization
--------------
-
-.. [Persim] Saul, N., & Tralie, C.
-   *Persim: Persistence-based similarity and visualization*.
-   https://github.com/scikit-tda/persim
-   
-   **Visualization tools for persistence diagrams.**
-
-.. [Kepler-Mapper] Van Veen, H. J., Saul, N., Eargle, D., & Mangham, S. W.
-   *Kepler Mapper: A flexible Python implementation of the Mapper algorithm*.
-   *Journal of Open Source Software*, 4(42), 1315.
-   
-   **Mapper algorithm implementation for visualization.**
+   **Used by MedTDA for vectorization, Rips complexes and diagram distances.**
 
 Medical Imaging Libraries
 --------------------------
-
-.. [NiBabel] Brett, M., Markiewicz, C. J., Hanke, M., et al.
-   *NiBabel: Access a cacophony of neuro-imaging file formats*.
-   https://nipy.org/nibabel/
-   
-   **Python library for reading medical image formats.**
 
 .. [SimpleITK] Lowekamp, B. C., Chen, D. T., Ibáñez, L., & Blezek, D. (2013).
    The design of SimpleITK.
@@ -359,60 +238,12 @@ Medical Imaging Libraries
    
    **Image processing library for medical images.**
 
-.. [PyDicom] Mason, D.
-   *pydicom: An open source DICOM library*.
-   *Medical Physics*, 38(6), 3493.
-   
-   **Python library for DICOM files.**
-
-Textbooks and Tutorials
-========================
-
-Topological Data Analysis
---------------------------
-
-.. [Oudot2015] Oudot, S. Y. (2015).
-   *Persistence Theory: From Quiver Representations to Data Analysis*.
-   American Mathematical Society.
-   
-   **Mathematical foundations of persistence theory.**
-
-.. [Otter2017] Otter, N., Porter, M. A., Tillmann, U., et al. (2017).
-   A roadmap for the computation of persistent homology.
-   *EPJ Data Science*, 6(1), 1-38.
-   
-   **Comprehensive tutorial on computing persistent homology.**
-
-.. [Rabadan2019] Rabadán, R., & Blumberg, A. J. (2019).
-   *Topological Data Analysis for Genomics and Evolution: Topology in Biology*.
-   Cambridge University Press.
-   
-   **TDA applications in biology and medicine.**
-
-Medical Image Analysis
-----------------------
-
-.. [Bankman2008] Bankman, I. (2008).
-   *Handbook of Medical Image Processing and Analysis*.
-   Academic Press.
-   
-   **Comprehensive reference for medical image processing.**
-
-.. [Suetens2017] Suetens, P. (2017).
-   *Fundamentals of Medical Imaging* (3rd ed.).
-   Cambridge University Press.
-   
-   **Fundamentals of medical imaging modalities.**
-
 Online Resources
 ================
 
 Tutorials and Courses
 ---------------------
 
-- **Topological Data Analysis Course** by Gunnar Carlsson
-  https://www.comptop.stanford.edu/
-  
 - **Applied Algebraic Topology Research Network**
   https://www.aatrn.net/
   
@@ -437,10 +268,7 @@ Code Repositories
 - **Scikit-TDA**
   https://scikit-tda.org/
   
-- **PyTDA**
-  https://github.com/LimenResearch/pytda
-  
-- **TDA-API**
+- **Awesome TDA** (curated list of TDA resources)
   https://github.com/FatemehTarashi/awesome-tda
 
 Citing MedTDA
@@ -452,14 +280,15 @@ If you use MedTDA in your research, please cite:
 
     @software{medtda2026,
       title={Med-TDA: Medical Imaging Topological Data Analysis Tool},
-      author={Dashti A. Ali, Amber L. Simpson},
+      author={Ali, Dashti A. and Simpson, Amber L.},
       year={2026},
       url={https://github.com/dashtiali/medtda}
     }
 
 **Also cite the underlying methods you use:**
 
-- **GUDHI** [Maria2014]_ for persistent homology computation
+- **GUDHI** [Maria2014]_ for vectorization, Rips complexes and diagram distances
+- **cripser** for cubical persistent homology of images
 - **Persistence images** [Adams2017]_ if using that vectorization
 - **Persistence landscapes** [Bubenik2015]_ if using that vectorization
 - Relevant papers from medical imaging applications above

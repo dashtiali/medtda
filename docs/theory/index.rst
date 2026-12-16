@@ -22,7 +22,7 @@ Overview
 * Quantify global structure and connectivity
 * Identify holes, voids, and higher-dimensional features
 * Capture multi-scale geometric and topological properties
-* Provide robust descriptors invariant to small perturbations
+* Provide descriptors that are stable under small perturbations
 
 Why TDA for Medical Images?
 ============================
@@ -41,17 +41,6 @@ Medical structures often have intricate topological features:
 
 Traditional image analysis focuses on intensity values or local features, while TDA captures global topological properties.
 
-Multi-Scale Analysis
----------------------
-
-Diseases often manifest at different scales:
-
-* **Microscopic:** Cell-level changes
-* **Mesoscopic:** Tissue structure alterations
-* **Macroscopic:** Organ-level deformations
-
-Persistent homology naturally analyzes structures across scales through filtration.
-
 Robustness to Noise
 --------------------
 
@@ -60,17 +49,6 @@ TDA methods are inherently robust:
 * Persistence distinguishes signal from noise
 * Short-lived features (low persistence) are likely noise
 * Long-lived features (high persistence) represent stable structure
-
-Clinical Applications
-----------------------
-
-TDA has been successfully applied to:
-
-* **Cancer detection:** Tumor microenvironment characterization
-* **Neuroscience:** Brain connectivity and structure
-* **Cardiology:** Vessel network analysis
-* **Radiology:** Texture and structure quantification
-* **Pathology:** Tissue organization patterns
 
 Core Concepts
 =============
@@ -104,69 +82,11 @@ The TDA pipeline in MedTDA follows these steps:
 Topological Features in Medical Images
 =======================================
 
-H0: Connected Components
--------------------------
+* **H0 — connected components:** separate lesions, nuclei or tissue regions
+* **H1 — loops and tunnels:** vessel loops, glands, airways
+* **H2 — enclosed voids (3D only):** cysts, hollow organs, necrotic cores
 
-**Dimension 0 homology** counts connected regions:
-
-* Number of separate structures
-* Component sizes and distributions
-* Merging patterns across scales
-
-**Medical examples:**
-
-* Individual cells or nuclei
-* Separate lesions or tumors
-* Disconnected tissue regions
-
-H1: Loops and Holes
--------------------
-
-**Dimension 1 homology** detects loops and tunnels:
-
-* Circular structures
-* Network connectivity
-* Enclosed regions
-
-**Medical examples:**
-
-* Blood vessel loops
-* Glandular structures
-* Circular tissue arrangements
-* Airway branching patterns
-
-H2: Voids and Cavities
-----------------------
-
-**Dimension 2 homology** identifies enclosed voids (3D only):
-
-* Internal cavities
-* Hollow structures
-* Enclosed volumes
-
-**Medical examples:**
-
-* Cysts and fluid-filled regions
-* Hollow organs (stomach, bladder)
-* Air-filled structures (lungs)
-* Necrotic tumor cores
-
-Mathematical Foundation
-=======================
-
-MedTDA is built on well-established results from algebraic topology:
-
-* **Simplicial and cubical homology** — the algebraic machinery for counting topological features
-* **Persistent homology** — tracking how features are born and die across a filtration
-* **Persistence modules and stability** — guaranteeing that small data perturbations produce small changes in barcodes (bottleneck stability theorem)
-
-This documentation focuses on:
-
-* Intuitive understanding of concepts
-* Practical usage in medical imaging
-* Implementation details in MedTDA
-
-For rigorous mathematical treatment, see the :doc:`../references` page.
+See :doc:`persistent_homology` for how each is born and dies.
 
 Key Concepts Summary
 ====================
@@ -207,6 +127,7 @@ Theory Sections
    filtrations
    barcodes_diagrams
    vectorization_methods
+   shape_spectral
 
 Further Reading
 ===============
@@ -225,26 +146,20 @@ Recommended Resources
 * Carlsson - *Topology and Data* (2009)
 * Edelsbrunner & Morozov - *Persistent Homology: Theory and Practice* (2012)
 * Wasserman - *Topological Data Analysis* (2018)
+* Ali et al. - *A Survey of Vectorization Methods in Topological Data Analysis* (2023)
+
+**Software:**
+
+* Kaji, Sudo & Ahara - *Cubical Ripser: Software for Computing Persistent Homology of Image and Volume Data* (2020)
 
 **Medical Imaging Applications:**
 
-* Adcock et al. - *The Ring of Algebraic Functions on Persistence Bar Codes* (2016)
-* Qaiser et al. - *Persistent Homology for Fast Tumor Segmentation in Whole Slide Histology Images* (2019)
-* Kaji et al. - *Efficient Persistent Homology Based on Maximal Simplices* (2020)
-
-Next Steps
-==========
-
-After understanding the theory, see:
-
-* :doc:`../user_guide` - Practical usage guide
-* :doc:`../quickstart` - Get started quickly
-* :doc:`../api/index` - Detailed API documentation
-* :doc:`../examples/index` - Practical examples
+* Qaiser et al. - *Fast and Accurate Tumor Segmentation of Histology Images Using Persistent Homology and Deep Convolutional Features* (2019)
 
 See Also
 ========
 
+* :doc:`../quickstart` - Get started quickly
 * :doc:`../user_guide/persistent_homology` - User guide on PH computation
 * :doc:`../user_guide/vectorization` - Vectorization methods guide
 * :doc:`../api/ph_computer` - PH computation API

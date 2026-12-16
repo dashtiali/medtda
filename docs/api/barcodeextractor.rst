@@ -107,7 +107,7 @@ Constructor Parameters
      - Background pixel value, auto-determined if ``None`` (default: ``None``)
    * - ``label``
      - int or None
-     - Label to extract from multi-label mask (default: ``1``)
+     - Label to extract from multi-label mask; ``None`` (default) means any non-zero value is foreground
    * - ``crop_to_roi``
      - bool
      - Crop to ROI bounding box when mask is provided (default: ``True``)
@@ -123,6 +123,20 @@ Constructor Parameters
    * - ``max_dimension``
      - int
      - Maximum homology dimension, ``-1`` for auto (default: ``-1``)
+   * - ``complex_type``
+     - str
+     - ``'cubical'`` (default) or ``'lbp_rips'`` (Rips PH of uniform-LBP landmarks, see :doc:`lbp`)
+   * - ``filtrations``
+     - str or list
+     - Scalar field(s) filtered by cubical PH (default: ``'intensity'``, see :doc:`filtrations`)
+   * - ``normalize_region``
+     - str
+     - ``'roi'`` (default), ``'image'`` or ``'nonzero'``: voxels the normalization statistics come from
+
+With several filtrations, barcode keys include the filtration (``'intensity_H0'``,
+``'distance_H1'``); with ``'lbp_rips'`` they include the landmark set (``'k3r0_H1'``).
+``extract_persistence_pairs()`` returns the image locations of the pairs
+(see :doc:`localization`).
 
 Methods
 =======
@@ -326,6 +340,7 @@ Example 4: Integration with Preprocessing
 
 ::
 
+    import numpy as np
     from medtda import BarcodeExtractor, Preprocessor
     from medtda.loaders import load_image, load_mask
 
@@ -360,6 +375,7 @@ Example 5: Batch Processing
 ::
 
     from medtda import BarcodeExtractor
+    from medtda.loaders import load_image
     import glob
 
     extractor = BarcodeExtractor()
@@ -436,8 +452,9 @@ Performance Tips
 
 2. **Choose construction wisely:**
    
-   * T-construction: More features per image
-   * V-construction: Fewer features, faster for large images
+   * T-construction: pixels/voxels are the top-dimensional cells
+   * V-construction: pixels/voxels are the vertices
+   * The two give different barcodes for the same image; run time is similar
 
 3. **Pass mask directly to execute:**
    

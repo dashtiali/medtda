@@ -13,8 +13,6 @@ Introduction
 
 Persistence barcodes and diagrams are two equivalent ways to visualize and represent the output of persistent homology computation. They encode which topological features exist and how long they persist across the filtration.
 
-Both representations are fundamental to understanding and using persistent homology in practice.
-
 Persistence Barcodes
 ====================
 
@@ -41,7 +39,7 @@ A **persistence barcode** represents each topological feature as a horizontal ba
 
 * **Long bars:** Significant, stable features
 * **Short bars:** Noise or insignificant features
-* **Infinite bars:** Features that never die (H0 only)
+* **Infinite bars:** Features that never die (e.g. the oldest H0 component). MedTDA caps infinite deaths at the maximum filtration value
 
 Barcode Format in MedTDA
 -------------------------
@@ -105,7 +103,7 @@ Each homology dimension has its own barcode:
     
     for dim, barcode in barcodes.items():
         persistence = barcode[:, 1] - barcode[:, 0]
-        print(f"H{dim}: {len(barcode)} features, "
+        print(f"{dim}: {len(barcode)} features, "
               f"max persistence = {persistence.max():.3f}")
 
 Persistence Diagrams
@@ -118,31 +116,16 @@ A **persistence diagram** is a scatter plot where each point represents a featur
 
 * **X-coordinate:** Birth time
 * **Y-coordinate:** Death time
-* **Distance from diagonal:** Persistence
+* **Vertical distance to the diagonal:** Persistence
 
 **Key Properties:**
 
-* All points lie above the diagonal (y > x)
-* Distance from diagonal = persistence
+* All points lie above the diagonal (y > x; MedTDA drops zero-length bars)
+* Vertical distance to the diagonal = persistence
 * Points near diagonal = low persistence (noise)
 * Points far from diagonal = high persistence (signal)
 
 **Diagonal:** The line y = x where birth = death (zero persistence)
-
-Interpreting Diagrams
----------------------
-
-**Point properties:**
-
-* **y - x = persistence:** Vertical distance from point to diagonal
-* **x = birth:** Horizontal position
-* **y = death:** Vertical position
-
-**Clustering:**
-
-* Points clustered near diagonal = Noise
-* Points far from diagonal = Significant features
-* Isolated points = Unique structures
 
 Visualizing Barcodes and Diagrams
 ==================================
@@ -150,37 +133,19 @@ Visualizing Barcodes and Diagrams
 Using MedTDA Plotting
 ----------------------
 
-MedTDA provides built-in visualization:
-
-**Barcodes:**
-
-::
-
-    from medtda import BarcodeExtractor
-    from medtda.plotting import plot_barcode
-    
-    barcodes = extractor.execute(image)
-    
-    # Plot H1 barcode
-    plot_barcode(
-        barcodes['H1'],
-        title='H1 Barcode: Loops and Tunnels'
-    )
-
-Multiple Dimensions Together
------------------------------
+MedTDA provides built-in visualization in ``medtda.plotting``:
 
 ::
 
     import matplotlib.pyplot as plt
     from medtda.plotting import plot_barcode
-    
+
+    barcodes = extractor.execute(image)
+
     fig, axes = plt.subplots(1, 3, figsize=(15, 5))
-    
-    # Plot barcodes for each dimension
     for dim in [0, 1, 2]:
         plot_barcode(barcodes[f'H{dim}'], ax=axes[dim], title=f'H{dim} Barcode')
-    
+
     plt.tight_layout()
     plt.show()
 
@@ -195,7 +160,7 @@ Reading Barcodes
 1. **One very long bar (H0):**
    
    * Normal - represents entire connected image
-   * Has infinite or very high persistence
+   * Never dies (death capped at the maximum filtration value in MedTDA)
 
 2. **Many short bars:**
    
@@ -233,7 +198,6 @@ Reading Persistence Diagrams
    
    * Features born at same time
    * Dying at different times
-   * Common in hierarchical structures
 
 2. **Horizontal line of points:**
    
@@ -272,9 +236,9 @@ Example 1: Tumor Microenvironment
     h0 = barcodes['H0']
     h0_persistence = h0[:, 1] - h0[:, 0]
     
-    # Count significant cells (persistence > 0.1)
+    # Count significant dark blobs (persistence > 0.1)
     num_cells = np.sum(h0_persistence > 0.1)
-    mean_cell_size = h0_persistence[h0_persistence > 0.1].mean()
+    mean_cell_contrast = h0_persistence[h0_persistence > 0.1].mean()
     
     # H1: Glandular structures (loops)
     h1 = barcodes['H1']
@@ -282,14 +246,14 @@ Example 1: Tumor Microenvironment
     num_glands = np.sum(h1_persistence > 0.15)
     
     print(f"Cells detected: {num_cells}")
-    print(f"Average cell size (persistence): {mean_cell_size:.3f}")
+    print(f"Average cell contrast (persistence): {mean_cell_contrast:.3f}")
     print(f"Glandular structures: {num_glands}")
 
 **Barcode interpretation:**
 
-* Long H0 bars = Large cells/nuclei
-* Short H0 bars = Small cells or artifacts
-* H1 bars = Glandular loops (cancer indicator)
+* Long H0 bars = Dark nuclei with high contrast to their surroundings
+* Short H0 bars = Faint blobs or noise
+* H1 bars = Glandular loops
 
 Example 2: Brain Vessel Networks
 ---------------------------------
@@ -297,7 +261,7 @@ Example 2: Brain Vessel Networks
 ::
 
     extractor = BarcodeExtractor(
-        filtration_type='sublevel',
+        filtration_type='superlevel',
         max_dimension=1
     )
     
@@ -307,34 +271,33 @@ Example 2: Brain Vessel Networks
     h1 = barcodes['H1']
     h1_persistence = h1[:, 1] - h1[:, 0]
     
-    # Classify loops by size
-    small_loops = np.sum((h1_persistence > 0.05) & (h1_persistence < 0.15))
-    medium_loops = np.sum((h1_persistence >= 0.15) & (h1_persistence < 0.30))
-    large_loops = np.sum(h1_persistence >= 0.30)
+    # Group loops by contrast (persistence), not by their size in pixels
+    low_contrast = np.sum((h1_persistence > 0.05) & (h1_persistence < 0.30))
+    high_contrast = np.sum(h1_persistence >= 0.30)
     
-    print("Vessel network analysis:")
-    print(f"  Small loops (capillaries): {small_loops}")
-    print(f"  Medium loops: {medium_loops}")
-    print(f"  Large loops (major vessels): {large_loops}")
+    print(f"Low-contrast loops: {low_contrast}")
+    print(f"High-contrast loops: {high_contrast}")
 
 **Diagram interpretation:**
 
-* Points far from diagonal = Large vessel loops
-* Points near diagonal = Small capillary loops
+* Points far from diagonal = loops whose vessels are much brighter than the region they enclose
+* Points near diagonal = faint loops or noise
+* Persistence measures intensity contrast, not the spatial size of a loop
 
 Example 3: Lung CT Analysis
 ----------------------------
 
 ::
 
+    # Superlevel: dark (air) regions enclosed by brighter tissue form H2 voids
     extractor = BarcodeExtractor(
-        filtration_type='sublevel',
+        filtration_type='superlevel',
         max_dimension=2
     )
     
     barcodes = extractor.execute(lung_ct)
     
-    # H2 features represent air-filled cavities
+    # H2 features represent enclosed air-filled cavities
     h2 = barcodes['H2']
     h2_persistence = h2[:, 1] - h2[:, 0]
     
@@ -351,116 +314,28 @@ Example 3: Lung CT Analysis
 **3D barcode interpretation:**
 
 * H2 bars → Enclosed air pockets
-* Bar length → Cavity size/significance
-* Birth time → Characteristic air intensity
+* Bar length → Intensity contrast between cavity and wall
+* Birth and death → Wall and cavity intensities (negated in superlevel)
 
 Noise Filtering
 ===============
 
-Persistence Threshold
----------------------
-
-Most common filtering approach:
-
-::
-
-    threshold = 0.1
-    
-    for dim in barcodes:
-        barcode = barcodes[dim]
-        persistence = barcode[:, 1] - barcode[:, 0]
-        
-        # Keep only significant features
-        barcodes[dim] = barcode[persistence > threshold]
-
-Adaptive Thresholding
----------------------
-
-Set threshold based on persistence distribution:
+Besides a fixed threshold (see *Computing Persistence* above), the threshold
+can be set from the persistence distribution, or only the top-k bars kept:
 
 ::
 
     import numpy as np
-    
+
     persistence = barcode[:, 1] - barcode[:, 0]
-    
-    # Use percentile-based threshold
-    threshold = np.percentile(persistence, 75)
-    
-    # Or use standard deviation
-    threshold = persistence.mean() + persistence.std()
-    
+
+    threshold = np.percentile(persistence, 75)        # or mean + std
     significant = barcode[persistence > threshold]
 
-Top-K Features
---------------
+    top_k = barcode[np.argsort(persistence)[-10:]]    # 10 longest bars
 
-Keep only the most persistent features:
-
-::
-
-    k = 10  # Keep top 10 features
-    
-    persistence = barcode[:, 1] - barcode[:, 0]
-    top_k_indices = np.argsort(persistence)[-k:]
-    
-    top_features = barcode[top_k_indices]
-
-Statistical Analysis
-====================
-
-Barcode Summary Statistics
----------------------------
-
-::
-
-    def barcode_statistics(barcode):
-        """Compute barcode summary statistics."""
-        persistence = barcode[:, 1] - barcode[:, 0]
-        births = barcode[:, 0]
-        deaths = barcode[:, 1]
-        
-        stats = {
-            'num_features': len(barcode),
-            'mean_persistence': persistence.mean(),
-            'std_persistence': persistence.std(),
-            'max_persistence': persistence.max(),
-            'mean_birth': births.mean(),
-            'mean_death': deaths.mean(),
-            'total_persistence': persistence.sum()
-        }
-        
-        return stats
-
-**Usage:**
-
-::
-
-    for dim in [0, 1, 2]:
-        stats = barcode_statistics(barcodes[dim])
-        print(f"\nH{dim} Statistics:")
-        for key, value in stats.items():
-            print(f"  {key}: {value:.3f}")
-
-Comparing Barcodes
-------------------
-
-Compare barcodes from different images:
-
-::
-
-    # Extract features from two images
-    barcodes_1 = extractor.execute(image_1)
-    barcodes_2 = extractor.execute(image_2)
-    
-    # Compare H1 features
-    h1_stats_1 = barcode_statistics(barcodes_1['H1'])
-    h1_stats_2 = barcode_statistics(barcodes_2['H1'])
-    
-    print("Image 1 vs Image 2:")
-    print(f"  Features: {h1_stats_1['num_features']} vs {h1_stats_2['num_features']}")
-    print(f"  Mean persistence: {h1_stats_1['mean_persistence']:.3f} vs "
-          f"{h1_stats_2['mean_persistence']:.3f}")
+For summary statistics of a barcode (counts, mean/max persistence, entropy,
+...), use the ``PersStats`` vectorizer (:doc:`vectorization_methods`).
 
 Mathematical Foundations
 ========================
@@ -495,7 +370,8 @@ The **fundamental structure theorem** for persistence modules states that every 
 * :math:`\text{dim}(I^{[p,q]}_i) = 1` if :math:`p \leq i \leq q`, and 0 otherwise
 * The connecting maps are identity when both spaces are 1-dimensional
 
-**Decomposition Theorem:** Every persistence module (V, a) decomposes uniquely as:
+**Decomposition Theorem:** Every persistence module (V, a) of finite-dimensional vector spaces
+decomposes, uniquely up to isomorphism and the order of the summands, as:
 
 .. math::
 
@@ -511,7 +387,7 @@ where:
 Stability Theorem
 -----------------
 
-The **stability theorem** is one of the most important results in topological data analysis, guaranteeing robustness to noise.
+The **stability theorem** [Cohen-Steiner2007]_ guarantees that barcodes are robust to noise.
 
 **Interleaving Distance:** On persistence modules, there is a metric called the interleaving distance that measures how different two modules are.
 
@@ -523,19 +399,26 @@ The **stability theorem** is one of the most important results in topological da
 
 where:
 
-* γ ranges over all bijections (matchings) between :math:`B_1` and :math:`B_2`
-* Points can be matched to the diagonal (representing 0-persistence)
+* γ ranges over all bijections between :math:`B_1 \cup \Delta` and :math:`B_2 \cup \Delta`,
+  where the diagonal :math:`\Delta` is added with infinite multiplicity
+* So points can be matched to the diagonal (representing 0-persistence)
 * :math:`\|\cdot\|_\infty` is the maximum of the absolute differences in coordinates for matched points
 
-**Stability Theorem:** The barcode map is an isometry:
+**Stability Theorem:** For two functions :math:`f, g` on the same finite complex (for example
+two images of the same size) and each dimension k [Cohen-Steiner2007]_:
 
 .. math::
 
-   d_B(\text{Barc}(V_1), \text{Barc}(V_2)) = d_I(V_1, V_2)
+   d_B(\text{Barc}_k(f), \text{Barc}_k(g)) \leq \|f - g\|_\infty
 
-where :math:`d_I` is the interleaving distance on persistence modules.
+More generally, the barcode map is an isometry,
+:math:`d_B(\text{Barc}(V_1), \text{Barc}(V_2)) = d_I(V_1, V_2)`, where :math:`d_I` is the
+interleaving distance on persistence modules ([Chazal2009]_ for :math:`\leq`,
+[Lesnick2015]_ for :math:`\geq`).
 
-**Practical Implication:** Small changes in the input (e.g., noise in an image) cause only small changes in the barcode, measured by bottleneck distance. Features with high persistence are more robust to perturbations than features with low persistence.
+**Practical Implication:** If :math:`\|f - g\|_\infty \leq \varepsilon`, every bar with
+persistence above :math:`2\varepsilon` has a partner whose endpoints differ by at most
+:math:`\varepsilon`; only bars with persistence at most :math:`2\varepsilon` can appear or vanish.
 
 Barcode Metrics
 ---------------
@@ -546,7 +429,7 @@ Several metrics can be defined between persistence barcodes:
 
 The bottleneck distance finds the optimal matching between features that minimizes the maximum distance any feature must move:
 
-* **Advantages:** Stable (satisfies the stability theorem), theoretically well-founded
+* **Advantages:** Stable (satisfies the stability theorem)
 * **Disadvantages:** Only considers the worst-matched pair, ignores most features
 * **Use case:** Theoretical guarantees, robust comparison
 
@@ -558,15 +441,36 @@ Generalizes bottleneck distance by considering all matched pairs:
 
    d_p(B_1, B_2) = \left(\inf_{\gamma} \sum_{x \in B_1} \|x - \gamma(x)\|_\infty^p\right)^{1/p}
 
-where p \u2265 1 is a parameter.
+where :math:`p \geq 1` is a parameter. MedTDA computes it with the Hera algorithm [Kerber2017]_ in GUDHI [GUDHI]_.
 
 * **p = 1:** Emphasizes total displacement
 * **p = 2:** Quadratic penalty (commonly used)
-* **p \u2192 \u221e:** Recovers bottleneck distance
+* **p → ∞:** Recovers bottleneck distance
 
-**Advantages:** Considers all features, more discriminative than bottleneck
+**Advantages:** Considers all matched points, not only the worst one
 
-**Disadvantages:** More sensitive to outliers for small p
+**Disadvantages:** For small p, many low-persistence points add up, so it is more sensitive to noise than the bottleneck distance
+
+**3. Sliced Wasserstein Distance:**
+
+Projects the diagrams onto lines through the origin and averages the 1D Wasserstein
+distances of the projections [Carriere2017]_. It is bounded above and below by multiples of
+the 1-Wasserstein distance (the lower bound depends on the number of points) and is much
+faster to compute. MedTDA approximates the average with ``n_directions`` directions.
+
+Kernels
+-------
+
+A kernel :math:`k(B_1, B_2)` is a similarity between barcodes that behaves like an inner
+product, so kernel methods such as support vector machines can use barcodes directly,
+without vectorization. MedTDA provides:
+
+* **Sliced Wasserstein kernel:** :math:`\exp(-SW(B_1, B_2) / 2\sigma^2)` [Carriere2017]_
+* **Persistence weighted Gaussian kernel** [Kusano2016]_
+* **Persistence scale-space kernel:** heat diffusion of the diagram points, with the
+  diagonal as a cold boundary [Reininghaus2015]_
+* **Persistence Fisher kernel:** Fisher information distance between smoothed diagrams
+  [Le2018]_
 
 See Also
 ========
@@ -575,4 +479,3 @@ See Also
 * :doc:`filtrations` - Building filtrations from images
 * :doc:`vectorization_methods` - Converting barcodes to feature vectors
 * :doc:`../user_guide/persistent_homology` - PH user guide
-* :doc:`../api/plotting` - Plotting functions

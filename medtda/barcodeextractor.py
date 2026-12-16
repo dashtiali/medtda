@@ -81,6 +81,7 @@ class BarcodeExtractor:
         Type of filtration for persistent homology.
     construction : {'T', 'V'}, default='T'
         Type of cubical complex construction:
+
         - 'T': T-construction (pixels/voxels as top-cells, 8-neighborhood in 2D)
         - 'V': V-construction (pixels/voxels as 0-cells, 4-neighborhood in 2D)
     max_dimension : int, default=-1
@@ -89,6 +90,7 @@ class BarcodeExtractor:
         for ``complex_type='lbp_rips'``, -1 means H0 and H1.
     complex_type : {'cubical', 'lbp_rips'}, default='cubical'
         How barcodes are computed:
+
         - 'cubical': cubical persistent homology of the image intensities.
         - 'lbp_rips': Vietoris-Rips persistent homology of uniform local binary
           pattern landmark point clouds (see ``medtda.lbp``); settings via

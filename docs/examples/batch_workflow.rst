@@ -427,15 +427,19 @@ Multiple Methods per Image
         'PersImage'
     ])
     
+    # BettiCurve and PersImage need a shared grid across images
+    image_paths = sorted(image_dir.glob('*.nii.gz'))
+    extractor.fit(image_paths)
+    
     all_results = []
     
-    for img_path in image_dir.glob('*.nii.gz'):
+    for img_path in image_paths:
         print(f"Processing {img_path.name}...")
         
         features = extractor.execute(str(img_path))
         
         # features is a flat dict with all method features combined
-        # Keys: 'PersStats_H0_mean', 'BettiCurve_H0_f0', 'PersImage_H0_f0', ...
+        # Keys: 'PersStats_H0_births_mean', 'BettiCurve_H0_f0', 'PersImage_H0_f0', ...
         all_results.append({
             'filename': img_path.name,
             **features
@@ -474,6 +478,7 @@ Compare Methods on Same Data
             normalize=True,
             vectorization_method=method
         )
+        extractor.fit(image_paths)  # shared grid for BettiCurve/PersImage
         
         for img_path in image_paths:
             features = extractor.execute(str(img_path))
@@ -530,13 +535,13 @@ Save to Structured Directory
         
         # Save barcodes
         barcode_file = features_dir / f"{stem}_barcodes.npz"
-        np.savez(barcode_file, **{f'H{i}': bc for i, bc in barcodes.items()})
+        np.savez(barcode_file, **barcodes)  # keys 'H0', 'H1', ...
         
         # Save metadata
         metadata = {
             'filename': img_path.name,
             'feature_dim': len(feature_values),
-            'barcode_dims': {f'H{i}': len(bc) for i, bc in barcodes.items()}
+            'barcode_dims': {dim: len(bc) for dim, bc in barcodes.items()}
         }
         
         metadata_file = metadata_dir / f"{stem}_metadata.json"
@@ -621,6 +626,9 @@ Train/Test Split
         vectorization_method='PersImage'
     )
     
+    # PersImage needs a shared grid: fit on the training images only
+    extractor.fit([str(image_dir / f) for f in train_files])
+    
     def extract_features(file_list):
         """Extract features for file list."""
         features = []
@@ -690,6 +698,24 @@ Cross-Validation Folds
                  X_val=X_val, y_val=y_val)
         
         print(f"Fold {fold}: train={len(X_train)}, val={len(X_val)}")
+
+``PersStats`` needs no fitting, so the features can be computed once for all folds. For
+methods that need a fitted range or model (curves, ``PersImage``, ``Atol``, ...), the fit
+must be repeated in each fold. Compute the barcodes once and put
+:class:`~medtda.BarcodeVectorizer` in a scikit-learn pipeline::
+
+    from sklearn.pipeline import make_pipeline
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.model_selection import cross_val_score
+    from medtda import BarcodeExtractor, BarcodeVectorizer
+
+    barcode_extractor = BarcodeExtractor(normalize=True)
+    barcodes = [barcode_extractor.execute(str(image_dir / f))
+                for f in labels_df['filename']]
+
+    model = make_pipeline(BarcodeVectorizer(['PersImage', 'Atol']),
+                          RandomForestClassifier(random_state=42))
+    scores = cross_val_score(model, barcodes, labels_df['label'], cv=kfold)
 
 Quality Control
 ===============
@@ -778,7 +804,7 @@ Missing Data Report
         # Check for empty barcodes
         for dim, barcode in barcodes.items():
             if len(barcode) == 0:
-                issues.append(f'Empty H{dim} barcode')
+                issues.append(f'Empty {dim} barcode')
         
         # Check for suspiciously low feature counts
         n_features = features.get('PersStats_H0_count', 0)
@@ -836,11 +862,12 @@ End-to-End Pipeline
     labels_df = pd.read_csv(config['labels_file'])
     print(f"Loaded {len(labels_df)} labels")
     
-    # Create extractor
+    # Create extractor (PersStats needs no fitting; for PersImage and other
+    # grid-based methods, fit on the training images, as in Train/Test Split)
     extractor = FeatureExtractor(
         normalize=True,
         crop_to_roi=True,
-        vectorization_method='PersImage'
+        vectorization_method='PersStats'
     )
     
     # Extract features
@@ -930,15 +957,11 @@ End-to-End Pipeline
     
     print(f"\nAll results saved to {output_dir}/")
 
-Next Steps
-==========
-
-* :doc:`basic_usage` - Basic feature extraction
-* :doc:`cli_workflows` - Using the CLI for batch processing  
-* :doc:`../user_guide/batch_processing` - Complete batch processing guide
-* :doc:`../api/featureextractor` - FeatureExtractor API
-
 See Also
 ========
 
+* :doc:`basic_usage` - Basic feature extraction
+* :doc:`cli_workflows` - Using the CLI for batch processing
+* :doc:`../user_guide/batch_processing` - Complete batch processing guide
+* :doc:`../api/featureextractor` - FeatureExtractor API
 * :doc:`advanced_preprocessing` - Custom preprocessing

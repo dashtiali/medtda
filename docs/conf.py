@@ -68,6 +68,7 @@ intersphinx_mapping = {
 # HTML theme
 html_theme = 'sphinx_rtd_theme'
 html_static_path = ['_static']
+html_css_files = ['custom.css']
 html_theme_options = {
     'navigation_depth': 4,
     'collapse_navigation': False,
@@ -78,7 +79,7 @@ html_theme_options = {
 
 # HTML output options
 html_logo = '_static/med_tda.png'
-html_favicon = '_static/med_tda.png'
+html_favicon = '_static/favicon.ico'
 html_title = f"{project} {version}"
 html_short_title = project
 html_show_sourcelink = True

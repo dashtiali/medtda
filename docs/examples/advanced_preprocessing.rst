@@ -19,11 +19,10 @@ Using the Preprocessor Class Directly
 Instead of relying on FeatureExtractor defaults, create custom pipelines::
 
     from medtda import Preprocessor
-    from medtda.loaders import load_image, load_mask
+    from medtda.loaders import load_image
     
-    # Load data
+    # Load data (to inspect only)
     image, img_meta = load_image('ct_scan.nii.gz')
-    mask, mask_meta = load_mask('roi_mask.nii.gz')
     
     # Create custom preprocessor
     preprocessor = Preprocessor(
@@ -35,11 +34,13 @@ Instead of relying on FeatureExtractor defaults, create custom pipelines::
     )
     
     # Apply preprocessing
-    processed_image = preprocessor.preprocess(image, mask)
+    # (file paths keep the spacing needed for resampling)
+    processed_image, meta = preprocessor.preprocess('ct_scan.nii.gz', 'roi_mask.nii.gz')
     
+    roi = processed_image[meta['roi_mask'] > 0]
     print(f"Original shape: {image.shape}")
     print(f"Processed shape: {processed_image.shape}")
-    print(f"Value range: [{processed_image.min():.3f}, {processed_image.max():.3f}]")
+    print(f"ROI value range: [{roi.min():.3f}, {roi.max():.3f}]")
 
 **Output:**
 
@@ -49,35 +50,35 @@ Instead of relying on FeatureExtractor defaults, create custom pipelines::
     Processed shape: (127, 154, 89)
     Value range: [-1.243, 3.567]
 
-Chaining Multiple Preprocessors
---------------------------------
+Order of Steps
+--------------
+
+One ``Preprocessor`` applies its steps in a fixed order: resample, crop to ROI,
+window, clip percentiles, normalize, then set the background outside the mask.
+Configure all steps in one ``Preprocessor`` rather than chaining several:
+an array returned by one preprocessor no longer carries spacing, so a second
+preprocessor cannot resample it.
 
 ::
 
     from medtda import Preprocessor
-    import numpy as np
     
-    # Step 1: Coarse preprocessing
-    preprocessor1 = Preprocessor(
-        window=(40, 400),      # CT soft tissue window
+    preprocessor = Preprocessor(
         spacing=(2.0, 2.0, 2.0),  # Coarse resampling
-        crop_to_roi=True
-    )
-    
-    # Step 2: Fine preprocessing
-    preprocessor2 = Preprocessor(
+        crop_to_roi=True,
+        window=(40, 400),         # CT soft tissue window (center, width)
         normalize=True,
         normalize_method='zscore'
     )
     
-    # Apply in sequence
-    image1 = preprocessor1.preprocess(image, mask)
-    image2 = preprocessor2.preprocess(image1)
-    
-    print("Two-stage preprocessing complete")
+    processed, meta = preprocessor.preprocess('ct_scan.nii.gz', 'roi_mask.nii.gz')
+    print(meta['transforms'])
 
 Modality-Specific Preprocessing
 ================================
+
+The configurations below are examples of how the options combine, not
+recommendations: the best settings depend on your data.
 
 CT Scans
 --------
@@ -88,44 +89,44 @@ CT Scans
 
     from medtda import Preprocessor
     
-    # Soft tissue window: [-60, 340] HU
+    # Soft tissue window: center 40, width 400 -> [-160, 240] HU
     preprocessor = Preprocessor(
-        window=(-60, 340),
+        window=(40, 400),
         normalize=True,
         normalize_method='robust',
         spacing=(1.0, 1.0, 1.0),
         crop_to_roi=True
     )
     
-    processed = preprocessor.preprocess(ct_image, organ_mask)
+    processed, meta = preprocessor.preprocess('ct_scan.nii.gz', 'organ_mask.nii.gz')
 
 **Lung Analysis:**
 
 ::
 
-    # Lung window: [-1000, 400] HU
+    # Lung window: center -600, width 1500 -> [-1350, 150] HU
     preprocessor = Preprocessor(
-        window=(-1000, 400),
+        window=(-600, 1500),
         normalize=True,
         normalize_method='minmax',
-        spacing=(1,0, 1.0, 1.0)
+        spacing=(1.0, 1.0, 1.0)
     )
     
-    processed = preprocessor.preprocess(ct_image, lung_mask)
+    processed, meta = preprocessor.preprocess('ct_scan.nii.gz', 'lung_mask.nii.gz')
 
 **Bone Analysis:**
 
 ::
 
-    # Bone window: [300, 1800] HU
+    # Bone window: center 400, width 1800 -> [-500, 1300] HU
     preprocessor = Preprocessor(
-        window=(300, 1800),
+        window=(400, 1800),
         normalize=True,
         normalize_method='robust',
         spacing=(1.0, 1.0, 1.0)
     )
     
-    processed = preprocessor.preprocess(ct_image, bone_mask)
+    processed, meta = preprocessor.preprocess('ct_scan.nii.gz', 'bone_mask.nii.gz')
 
 MRI Scans
 ---------
@@ -136,7 +137,6 @@ MRI Scans
 
     from medtda import Preprocessor
     
-    # T1: zscore normalization recommended
     preprocessor = Preprocessor(
         normalize=True,
         normalize_method='zscore',
@@ -145,13 +145,12 @@ MRI Scans
         roi_padding=5
     )
     
-    processed = preprocessor.preprocess(t1_image, brain_mask)
+    processed, meta = preprocessor.preprocess('t1.nii.gz', 'brain_mask.nii.gz')
 
 **T2-weighted:**
 
 ::
 
-    # T2: robust normalization for outliers
     preprocessor = Preprocessor(
         normalize=True,
         normalize_method='robust',
@@ -159,13 +158,12 @@ MRI Scans
         crop_to_roi=True
     )
     
-    processed = preprocessor.preprocess(t2_image, roi_mask)
+    processed, meta = preprocessor.preprocess('t2.nii.gz', 'roi_mask.nii.gz')
 
 **FLAIR:**
 
 ::
 
-    # FLAIR: may need intensity clipping
     preprocessor = Preprocessor(
         clip_percentiles=(1, 99),  # Remove extreme outliers
         normalize=True,
@@ -173,14 +171,14 @@ MRI Scans
         spacing=(1.0, 1.0, 1.0)
     )
     
-    processed = preprocessor.preprocess(flair_image, lesion_mask)
+    processed, meta = preprocessor.preprocess('flair.nii.gz', 'lesion_mask.nii.gz')
 
 PET Scans
 ---------
 
 ::
 
-    # PET: typically log transform helpful
+    # Example with a custom log transform
     from medtda import Preprocessor
     import numpy as np
     
@@ -191,9 +189,9 @@ PET Scans
     )
     
     # Preprocess
-    processed = preprocessor.preprocess(pet_image, mask)
+    processed, meta = preprocessor.preprocess('pet.nii.gz')  # no mask: no background set
     
-    # Custom log transformation
+    # Custom log transformation (assumes non-negative values)
     processed = np.log1p(processed)  # log(1 + x)
     
     # Then normalize
@@ -209,22 +207,17 @@ Microscopy Images
     from medtda import Preprocessor
     from medtda.loaders import load_image
     
-    # Load RGB image
+    # Load image (2D images are converted to grayscale by default, as_gray=True)
     image, metadata = load_image('he_slide.tiff')
-    
-    # Convert to grayscale intensity
-    if image.ndim == 3 and image.shape[-1] == 3:
-        # Simple RGB to grayscale
-        image = 0.299 * image[..., 0] + 0.587 * image[..., 1] + 0.114 * image[..., 2]
     
     # Preprocess
     preprocessor = Preprocessor(
         normalize=True,
         normalize_method='minmax',
-        spacing=None  # Already at right resolution
+        spacing=None  # Resampling is not applied to 2D images
     )
     
-    processed = preprocessor.preprocess(image)
+    processed, meta = preprocessor.preprocess(image)
 
 **Immunofluorescence:**
 
@@ -238,77 +231,17 @@ Microscopy Images
         spacing=None
     )
     
-    processed = preprocessor.preprocess(fluorescence_image)
+    processed, meta = preprocessor.preprocess(fluorescence_image)
 
 Normalization Methods Comparison
 =================================
 
-MinMax Normalization
---------------------
+The three built-in methods are described in :doc:`../user_guide/preprocessing`.
+In short:
 
-::
-
-    from medtda import Preprocessor
-    import numpy as np
-    
-    preprocessor = Preprocessor(
-        normalize=True,
-        normalize_method='minmax'
-    )
-    
-    processed = preprocessor.preprocess(image)
-    
-    print(f"Range: [{processed.min()}, {processed.max()}]")
-    # Output: Range: [0.0, 1.0]
-
-**When to use:**
-
-* Images with known, fixed value ranges
-* When you want features in[0, 1]
-* Visualization purposes
-
-Z-score Normalization
----------------------
-
-::
-
-    preprocessor = Preprocessor(
-        normalize=True,
-        normalize_method='zscore'
-    )
-    
-    processed = preprocessor.preprocess(image)
-    
-    print(f"Mean: {processed.mean():.3f}, Std: {processed.std():.3f}")
-    # Output: Mean: 0.000, Std: 1.000
-
-**When to use:**
-
-* MRI scans (Gaussian-ish distributions)
-* When maintaining relative intensities matters
-* ML models expecting zero-mean data
-
-Robust Normalization
---------------------
-
-::
-
-    preprocessor = Preprocessor(
-        normalize=True,
-        normalize_method='robust'
-    )
-    
-    processed = preprocessor.preprocess(image)
-    
-    # Uses median and IQR instead of mean and std
-    print(f"Median: {np.median(processed):.3f}")
-    # Output: Median: 0.000
-
-**When to use:**
-
-* CT scans with outliers
-* Images with artifacts
-* When robustness to outliers is important
+* ``minmax`` — scales intensities to [0, 1]
+* ``zscore`` — zero mean, unit standard deviation
+* ``robust`` — centres on the median and scales by the IQR
 
 Custom Normalization
 --------------------
@@ -324,11 +257,11 @@ Custom Normalization
         spacing=(1.0, 1.0, 1.0)
     )
     
-    processed = preprocessor.preprocess(image, mask)
+    processed, meta = preprocessor.preprocess('image.nii.gz', 'mask.nii.gz')
     
     # Apply custom normalization
-    # Example: Percentile-based
-    p1, p99 = np.percentile(processed, [1, 99])
+    # Example: Percentile-based, using ROI voxels
+    p1, p99 = np.percentile(processed[meta['roi_mask'] > 0], [1, 99])
     processed = np.clip(processed, p1, p99)
     processed = (processed - p1) / (p99 - p1)
     
@@ -336,23 +269,6 @@ Custom Normalization
 
 Resampling Strategies
 ======================
-
-Isotropic Resampling
---------------------
-
-::
-
-    from medtda import Preprocessor
-    
-    # Resample to 1mm isotropic
-    preprocessor = Preprocessor(
-        spacing=(1.0, 1.0, 1.0),
-        normalize=True
-    )
-    
-    processed = preprocessor.preprocess(image)
-    
-    print(f"Resampled to isotropic 1mm³ voxels")
 
 Anisotropic Resampling
 ----------------------
@@ -366,20 +282,7 @@ Anisotropic Resampling
         normalize=True
     )
     
-    processed = preprocessor.preprocess(image)
-
-Preserve Original Spacing
---------------------------
-
-::
-
-    # Don't resample
-    preprocessor = Preprocessor(
-        spacing=None,  # Keep original
-        normalize=True
-    )
-    
-    processed = preprocessor.preprocess(image)
+    processed, meta = preprocessor.preprocess('image.nii.gz')
 
 Adaptive Spacing
 ----------------
@@ -401,60 +304,13 @@ Adaptive Spacing
         new_spacing = original_spacing
     
     preprocessor = Preprocessor(spacing=new_spacing)
-    processed = preprocessor.preprocess(image)
+    processed, meta = preprocessor.preprocess('scan.nii.gz')
 
 ROI Extraction and Cropping
 ============================
 
-Basic ROI Cropping
-------------------
-
-::
-
-    from medtda import Preprocessor
-    
-    preprocessor = Preprocessor(
-        crop_to_roi=True,
-        roi_padding=0  # Tight crop
-    )
-    
-    processed = preprocessor.preprocess(image, mask)
-    print(f"Cropped to ROI: {processed.shape}")
-
-ROI with Padding
-----------------
-
-::
-
-    # Add context around ROI
-    preprocessor = Preprocessor(
-        crop_to_roi=True,
-        roi_padding=10  # 10 voxels padding
-    )
-    
-    processed = preprocessor.preprocess(image, mask)
-    print(f"Cropped with 10-voxel padding: {processed.shape}")
-
-Multiple ROIs
--------------
-
-::
-
-    from medtda import Preprocessor
-    import numpy as np
-    
-    # Multi-label mask: 0=background, 1=organ1, 2=organ2, 3=tumor
-    mask = load_mask('multilabel_mask.nii.gz')[0]
-    
-    # Extract tumor (label 3)
-    preprocessor = Preprocessor(
-        crop_to_roi=True,
-        roi_padding=5,
-        label=3  # Extract tumor only
-    )
-    
-    processed = preprocessor.preprocess(image, mask)
-    print("Tumor ROI extracted")
+Tight cropping, padding and single-label extraction are covered in
+:doc:`../user_guide/preprocessing`.
 
 Process Each ROI Separately
 ----------------------------
@@ -462,6 +318,7 @@ Process Each ROI Separately
 ::
 
     from medtda import Preprocessor
+    from medtda.loaders import load_mask
     import numpy as np
     
     # Multi-label mask
@@ -474,11 +331,11 @@ Process Each ROI Separately
     for label_id in unique_labels:
         preprocessor = Preprocessor(
             crop_to_roi=True,
-            label=label_id,
+            label=int(label_id),
             normalize=True
         )
         
-        processed = preprocessor.preprocess(image, mask)
+        processed, meta = preprocessor.preprocess(image, mask)
         results[label_id] = processed
         
         print(f"Label {label_id}: shape {processed.shape}")
@@ -486,41 +343,26 @@ Process Each ROI Separately
 Intensity Windowing
 ===================
 
-Fixed Window
-------------
-
-::
-
-    from medtda import Preprocessor
-    
-    # CT soft tissue window
-    preprocessor = Preprocessor(
-        window=(-60, 340),  # HU units
-        normalize=True
-    )
-    
-    processed = preprocessor.preprocess(ct_image)
-
 Multiple Windows
 ----------------
 
 ::
 
     # Process same image with different windows
-    windows = {
-        'soft_tissue': (-60, 340),
-        'lung': (-1000, 400),
-        'bone': (300, 1800)
+    windows = {  # (center, width) in HU
+        'soft_tissue': (40, 400),
+        'lung': (-600, 1500),
+        'bone': (400, 1800)
     }
     
     results = {}
     
-    for name, (w_min, w_max) in windows.items():
+    for name, (center, width) in windows.items():
         preprocessor = Preprocessor(
-            window=(w_min, w_max),
+            window=(center, width),
             normalize=True
         )
-        results[name] = preprocessor.preprocess(ct_image)
+        results[name], _ = preprocessor.preprocess('ct_scan.nii.gz')
         print(f"Processed {name} window")
 
 Adaptive Windowing
@@ -535,16 +377,16 @@ Adaptive Windowing
     mean = np.mean(image[mask > 0])  # Within ROI
     std = np.std(image[mask > 0])
     
-    # Define window as mean ± 3*std
-    window = (mean - 3*std, mean + 3*std)
+    # Define window as mean ± 3*std: center = mean, width = 6*std
+    window = (mean, 6 * std)
     
     preprocessor = Preprocessor(
         window=window,
         normalize=True
     )
     
-    processed = preprocessor.preprocess(image, mask)
-    print(f"Adaptive window: [{window[0]:.1f}, {window[1]:.1f}]")
+    processed, meta = preprocessor.preprocess(image, mask)
+    print(f"Adaptive window: [{mean - 3*std:.1f}, {mean + 3*std:.1f}]")
 
 Clip Percentiles
 ----------------
@@ -559,7 +401,7 @@ Clip Percentiles
         normalize=True
     )
     
-    processed = preprocessor.preprocess(image)
+    processed, meta = preprocessor.preprocess(image)
 
 Handling Missing or Invalid Data
 =================================
@@ -581,7 +423,7 @@ NaN/Inf Handling
     
     # Then preprocess
     preprocessor = Preprocessor(normalize=True)
-    processed = preprocessor.preprocess(image_clean)
+    processed, meta = preprocessor.preprocess(image_clean)
 
 Mask Validation
 ---------------
@@ -607,7 +449,7 @@ Mask Validation
         
         # Proceed with preprocessing
         preprocessor = Preprocessor(crop_to_roi=True)
-        processed = preprocessor.preprocess(image, mask)
+        processed, meta = preprocessor.preprocess(image, mask)
 
 Empty ROI Handling
 ------------------
@@ -632,7 +474,8 @@ Empty ROI Handling
             normalize=True
         )
         
-        return preprocessor.preprocess(image, mask)
+        processed, _ = preprocessor.preprocess(image, mask)
+        return processed
     
     # Use it
     processed = safe_preprocess(image, mask)
@@ -651,7 +494,7 @@ Memory-Efficient Processing
 ::
 
     from medtda import Preprocessor
-    import numpy as np
+    from medtda.loaders import load_image
     
     # For large images, downsample aggressively
     preprocessor = Preprocessor(
@@ -661,8 +504,9 @@ Memory-Efficient Processing
         normalize=True
     )
     
-    processed = preprocessor.preprocess(large_image, mask)
+    processed, meta = preprocessor.preprocess('large_image.nii.gz', 'mask.nii.gz')
     
+    large_image, _ = load_image('large_image.nii.gz')
     print(f"Original size: {large_image.nbytes / 1e6:.1f} MB")
     print(f"Processed size: {processed.nbytes / 1e6:.1f} MB")
 
@@ -691,10 +535,8 @@ Batch Preprocessing
     for img_path in image_dir.glob('*.nii.gz'):
         mask_path = mask_dir / img_path.name
         
-        image, _ = load_image(img_path)
-        mask, _ = load_mask(mask_path)
-        
-        processed = preprocessor.preprocess(image, mask)
+        # Pass paths so the spacing is available for resampling
+        processed, meta = preprocessor.preprocess(img_path, mask_path)
         results.append(processed)
         
         print(f"Processed {img_path.name}")
@@ -707,7 +549,6 @@ Caching Preprocessed Data
 ::
 
     from medtda import Preprocessor
-    from medtda.loaders import load_image, load_mask
     import numpy as np
     from pathlib import Path
     
@@ -722,16 +563,13 @@ Caching Preprocessed Data
             return np.load(cache_path)
         
         # Preprocess
-        image, _ = load_image(image_path)
-        mask, _ = load_mask(mask_path)
-        
         preprocessor = Preprocessor(
             normalize=True,
             spacing=(1.0, 1.0, 1.0),
             crop_to_roi=True
         )
         
-        processed = preprocessor.preprocess(image, mask)
+        processed, _ = preprocessor.preprocess(image_path, mask_path)
         
         # Cache
         cache_path.parent.mkdir(exist_ok=True)
@@ -751,61 +589,38 @@ Workflow 1: Clinical CT Analysis
 
 ::
 
-    from medtda import Preprocessor, FeatureExtractor
-    from medtda.loaders import load_image, load_mask
-    import numpy as np
+    from medtda import Preprocessor
+    from medtda.loaders import load_image
     
     def clinical_ct_pipeline(image_path, mask_path):
         """Complete CT preprocessing for clinical analysis."""
         
-        # Load
+        # Load (to inspect only)
         image, img_meta = load_image(image_path)
-        mask, mask_meta = load_mask(mask_path)
         
         print("Original image:")
         print(f"  Shape: {image.shape}")
         print(f"  Spacing: {img_meta.get('spacing')}")
         print(f"  Value range: [{image.min()}, {image.max()}]")
         
-        # Stage 1: Windowing
-        preprocessor1 = Preprocessor(
-            window=(-60, 340),  # Soft tissue
-            normalize=False
-        )
-        image = preprocessor1.preprocess(image)
-        print("Stage 1: Windowing complete")
-        
-        # Stage 2: Resampling
-        preprocessor2 = Preprocessor(
+        # Resample -> crop -> window -> normalize, in one Preprocessor
+        preprocessor = Preprocessor(
             spacing=(1.0, 1.0, 1.0),
-            normalize=False
-        )
-        image = preprocessor2.preprocess(image)
-        print("Stage 2: Resampling complete")
-        
-        # Stage 3: ROI extraction
-        preprocessor3 = Preprocessor(
             crop_to_roi=True,
             roi_padding=5,
-            normalize=False
-        )
-        image = preprocessor3.preprocess(image, mask)
-        print(f"Stage 3: ROI extracted (shape: {image.shape})")
-        
-        # Stage 4: Normalization
-        preprocessor4 = Preprocessor(
+            window=(40, 400),  # Soft tissue (center, width)
             normalize=True,
             normalize_method='robust'
         )
-        image = preprocessor4.preprocess(image)
-        print("Stage 4: Normalization complete")
+        processed, meta = preprocessor.preprocess(image_path, mask_path)
+        roi = processed[meta['roi_mask'] > 0]
         
-        print(f"\nFinal image:")
-        print(f"  Shape: {image.shape}")
-        print(f"  Value range: [{image.min():.3f}, {image.max():.3f}]")
-        print(f"  Mean: {image.mean():.3f}, Std: {image.std():.3f}")
+        print("\nFinal image:")
+        print(f"  Shape: {processed.shape}")
+        print(f"  Steps: {meta['transforms']}")
+        print(f"  ROI value range: [{roi.min():.3f}, {roi.max():.3f}]")
         
-        return image
+        return processed
     
     # Use it
     processed = clinical_ct_pipeline('ct_scan.nii.gz', 'lesion_mask.nii.gz')
@@ -821,9 +636,6 @@ Workflow 2: Research MRI Pipeline
     def research_mri_pipeline(image_path, mask_path):
         """MRI preprocessing for research."""
         
-        image, _ = load_image(image_path)
-        mask, _ = load_mask(mask_path)
-        
         # All-in-one preprocessing
         preprocessor = Preprocessor(
             clip_percentiles=(1, 99),      # Remove outliers
@@ -834,14 +646,15 @@ Workflow 2: Research MRI Pipeline
             roi_padding=3
         )
         
-        processed = preprocessor.preprocess(image, mask)
+        processed, meta = preprocessor.preprocess(image_path, mask_path)
+        roi = processed[meta['roi_mask'] > 0]
         
-        # Quality check
+        # Quality check (normalization statistics come from ROI voxels)
         print("Preprocessing complete:")
         print(f"  Shape: {processed.shape}")
-        print(f"  Mean: {processed.mean():.6f} (expect ~0)")
-        print(f"  Std: {processed.std():.6f} (expect ~1)")
-        print(f"  Range: [{processed.min():.3f}, {processed.max():.3f}]")
+        print(f"  ROI mean: {roi.mean():.6f} (expect ~0)")
+        print(f"  ROI std: {roi.std():.6f} (expect ~1)")
+        print(f"  ROI range: [{roi.min():.3f}, {roi.max():.3f}]")
         
         # Check for issues
         if np.isnan(processed).any():
@@ -851,16 +664,12 @@ Workflow 2: Research MRI Pipeline
         
         return processed
 
-Next Steps
-==========
+See Also
+========
 
 * :doc:`basic_usage` - Basic feature extraction
 * :doc:`batch_workflow` - Processing multiple images
 * :doc:`../user_guide/preprocessing` - Complete preprocessing guide
-
-See Also
-========
-
 * :doc:`../api/preprocessor` - Preprocessor API reference
 * :doc:`../user_guide` - User guide
 * :doc:`../quickstart` - Quick start

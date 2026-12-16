@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of per image; `vectorizers.reset_warnings()` shows them again.
 
 ### Added
-- **Dataset-level ranges and fitting.** `sample_range` / `im_range` for the six vectorizers
+- **Dataset-level ranges and fitting.** `sample_range` / `im_range` for the eight vectorizers
   that sample a grid, so all images share one domain; `FeatureExtractor.fit()` /
   `fit_barcodes()` learn ranges and models on training data; `save_fitted_models()` /
   `load_fitted_models()`; `bandwidth='auto'` for `persistence_image`. CLI `--sample-range`,

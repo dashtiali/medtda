@@ -101,6 +101,7 @@ def get_background_value(image_array, normalize=False):
     Notes
     -----
     Default background values:
+
     - If normalized: -1
     - If 2D: 0
     - If 3D/4D: -3000 (typical for CT scans)

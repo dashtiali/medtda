@@ -27,9 +27,9 @@ This module handles I/O operations for medical images, supporting common 2D and 
 
 **Supported Formats:**
 
-* **3D:** NIFTI (.nii, .nii.gz), NRRD (.nrrd), MetaImage (.mha, .mhd)
-* **2D:** PNG, TIFF, JPEG, BMP
-* **DICOM:** Single files or series
+* **3D/4D:** NIFTI (.nii, .nii.gz), NRRD (.nrrd), MetaImage (.mha, .mhd)
+* **2D:** PNG, TIFF, JPEG, BMP, PGM (loading); PNG, TIFF, JPEG, PGM (saving)
+* **DICOM:** Single files (.dcm, .dicom) or a series directory
 
 Functions
 =========
@@ -45,21 +45,26 @@ Load a medical image from file.
 
 .. code-block:: python
 
-   def load_image(path: Union[str, Path]) -> Tuple[np.ndarray, dict]
+   def load_image(path: Union[str, Path], as_gray: bool = True) -> Tuple[np.ndarray, dict]
 
 **Parameters:**
 
-* **path** (*str or Path*) - Path to image file
+* **path** (*str or Path*) - Path to image file, or a DICOM series directory
+* **as_gray** (*bool*) - Convert 2D colour images to grey (default: ``True``); if ``False``,
+  colour images are returned as ``(height, width, 3)`` RGB arrays
 
 **Returns:**
 
 * **image** (*np.ndarray*) - Image array
 * **metadata** (*dict*) - Image metadata including:
   
-  * ``'spacing'`` - Voxel spacing (if available)
+  * ``'spacing'`` - Pixel/voxel spacing (``(1.0, 1.0)`` for PNG/TIFF/JPEG)
   * ``'origin'`` - Image origin
-  * ``'direction'`` - Image orientation
+  * ``'direction'`` - Image orientation (``None`` for PNG/TIFF/JPEG)
   * ``'dtype'`` - Original data type
+  * ``'format'`` - File format
+  * ``'photometric_interpretation'`` - DICOM only
+  * ``'series_id'`` - DICOM series directories only (the loaded series)
 
 **Example:**
 
@@ -131,7 +136,9 @@ Save an image array to file.
 
 * **image_array** (*np.ndarray*) - Image array to save
 * **path** (*str or Path*) - Output file path
-* **metadata** (*dict or None*) - Optional metadata (spacing, origin, etc.)
+* **metadata** (*dict or None*) - Optional metadata (spacing, origin, etc.); used for 3D/4D formats
+
+2D images are rescaled to 0-255 and saved as 8-bit.
 
 **Example:**
 
@@ -291,7 +298,7 @@ Example 3: Processing and Saving
         normalize=True,
         spacing=(1.0, 1.0, 1.0)
     )
-    processed = preprocessor.preprocess(image)
+    processed, info = preprocessor.preprocess(image)
 
     # Save with metadata
     save_image(
@@ -331,7 +338,7 @@ Example 5: 2D Image Handling
     from medtda.loaders import load_image, save_image
     import numpy as np
 
-    # Load 2D images
+    # Load 2D images (saved 2D images are rescaled to 8-bit)
     xray, metadata = load_image('xray.png')
     print(f"2D image shape: {xray.shape}")
 
@@ -346,6 +353,7 @@ Example 6: Multi-Label Mask
 
 ::
 
+    import numpy as np
     from medtda.loaders import load_mask
     from medtda.utils import extract_label_from_mask
 
@@ -448,18 +456,20 @@ Supported Formats
 DICOM
 -----
 
-**DICOM (.dcm)**
+**DICOM (.dcm, .dicom)**
 
 * Medical imaging standard
 * Rich metadata
-* May require series loading
+* Single files or a series directory
 
 ::
 
     # Single DICOM file
     image, meta = load_image('slice001.dcm')
 
-    # Note: For DICOM series, use specialized tools
+    # DICOM series: pass the directory. If it holds several series,
+    # the first is loaded (with a warning) and its ID is in meta['series_id'].
+    volume, meta = load_image('patient001/CT/')
 
 Format Detection
 ================
@@ -487,7 +497,7 @@ Common Issues
 
     # Check shapes before processing
     image, _ = load_image('image.nii.gz')
-    mask, _ = load_image('mask.nii.gz')
+    mask, _ = load_mask('mask.nii.gz')
     
     if image.shape != mask.shape:
         print(f"Shape mismatch: {image.shape} vs {mask.shape}")
@@ -509,7 +519,9 @@ Common Issues
     from pathlib import Path
     
     path = Path('image.xyz')
-    if path.suffix not in ['.nii', '.nii.gz', '.nrrd', '.png', '.tiff']:
+    supported = ['.nii', '.gz', '.nrrd', '.mha', '.mhd', '.dcm', '.dicom',
+                 '.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.pgm']
+    if path.suffix.lower() not in supported:
         print(f"Unsupported format: {path.suffix}")
 
 Performance Tips

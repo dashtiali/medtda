@@ -9,11 +9,16 @@ Overview
 
 MedTDA provides a complete pipeline for TDA feature extraction:
 
-1. **Image Loading** - Support for 2D and 3D/4D medical image formats
+1. **Image Loading** - 2D and 3D/4D medical image formats, DICOM, colour and
+   multi-sequence images
 2. **Preprocessing** - Normalization, resampling, windowing, ROI cropping
-3. **Persistent Homology** - Compute topological features using cubical complexes
-4. **Vectorization** - Convert barcodes to fixed-length feature vectors
-5. **Batch Processing** - Process multiple images with parallel execution
+3. **Persistent Homology** - Cubical complexes of the image or derived scalar fields, or
+   Rips complexes of LBP point clouds
+4. **Vectorization** - Convert barcodes to fixed-length feature vectors, with ranges and
+   models fitted on training data
+5. **Further Tools** - Euler characteristic transform, spectral features, feature
+   locations, diagram distances and kernels
+6. **Batch Processing** - Process multiple images with parallel execution
 
 High-Level Workflow
 ===================
@@ -46,126 +51,20 @@ The typical workflow with MedTDA:
 Detailed Topics
 ===============
 
-Click on any topic below for detailed information:
-
 .. toctree::
    :maxdepth: 2
    
    user_guide/preprocessing
    user_guide/persistent_homology
    user_guide/vectorization
+   user_guide/beyond_ph
    user_guide/batch_processing
 
-Preprocessing
--------------
+Feature Extractor Reference
+===========================
 
-Learn about all preprocessing options:
-
-* Image loading and format support
-* Intensity normalization methods
-* Resampling and spacing
-* Windowing for CT images
-* ROI cropping and masking
-* Label extraction from multi-label masks
-
-See :doc:`user_guide/preprocessing` for complete details.
-
-Persistent Homology
--------------------
-
-Understand how persistent homology is computed:
-
-* Filtration types (sublevel vs superlevel)
-* Cubical complex construction methods
-* Homology dimensions
-* Interpreting persistence barcodes
-
-See :doc:`user_guide/persistent_homology` for complete details.
-
-Vectorization Methods
----------------------
-
-Choose the right vectorization method for your application:
-
-* **Persistence Statistics** - Statistical summaries (fast, interpretable)
-* **Betti Curves** - Betti number as a function of filtration
-* **Persistence Images** - 2D histogram representation
-* **Persistence Landscapes** - Functional representation
-* **Entropy Summary** - Information-theoretic features
-* **Persistence Silhouettes** - Average persistence landscape
-* **Lifespan Curves** - Distribution of feature lifespans  
-* **Tropical Coordinates** - Tropical algebra representation
-
-See :doc:`user_guide/vectorization` for complete details and when to use each method.
-
-Batch Processing
-----------------
-
-Process multiple images efficiently:
-
-* CSV format for batch inputs
-* Parallel processing with multiple workers
-* Error handling and logging
-* Configuration management
-* Output organization
-
-See :doc:`user_guide/batch_processing` for complete details.
-
-Complete Feature Extractor Reference
-=====================================
-
-The ``FeatureExtractor`` class is the main interface for TDA feature extraction.
-
-Initialization Parameters
--------------------------
-
-**Preprocessing Parameters:**
-
-* ``spacing`` (tuple or None) - Target voxel spacing for resampling
-* ``window`` (tuple or None) - Windowing as (center, width)
-* ``normalize`` (bool) - Enable intensity normalization
-* ``normalize_method`` (str) - 'minmax', 'zscore', or 'robust'
-* ``background_value`` (float or None) - Background pixel value
-* ``label`` (int or None) - Label to extract from multi-label mask
-* ``crop_to_roi`` (bool) - Crop to ROI bounding box
-* ``roi_padding`` (int) - Padding around ROI in pixels
-
-**Persistent Homology Parameters:**
-
-* ``filtration_type`` (str) - 'sublevel' or 'superlevel'
-* ``construction`` (str) - 'T' or 'V' cubical complex construction
-* ``max_dimension`` (int) - Maximum homology dimension (-1 for auto)
-
-**Vectorization Parameters:**
-
-* ``vectorization_method`` (str or list) - Method(s) to apply
-* ``return_barcodes`` (bool) - Return raw barcodes with features
-
-See :doc:`api/featureextractor` for complete API documentation.
-
-Methods
--------
-
-**execute(image, mask=None)**
-   Extract features from an image.
-   
-   Parameters:
-   
-   * ``image`` - File path or NumPy array
-   * ``mask`` - Optional mask (file path or NumPy array)
-   
-   Returns:
-   
-   * Dictionary of features (or tuple of features and barcodes if ``return_barcodes=True``)
-
-**set_vectorization_method(method, **params)**
-   Change the vectorization method and parameters.
-
-**enable_vectorization_methods(methods)**
-   Enable multiple vectorization methods.
-
-**set_vectorization_params(method, **params)**
-   Configure parameters for a specific method.
+``FeatureExtractor`` is the main interface. Its parameters and methods are listed in
+:doc:`api/featureextractor`.
 
 Common Patterns
 ===============
@@ -200,52 +99,6 @@ Start simple and add complexity as needed:
    )
    features = extractor.execute('image.nii.gz', 'mask.nii.gz')
 
-Comparing Vectorization Methods
---------------------------------
-
-Extract features using multiple methods and compare:
-
-.. code-block:: python
-
-   methods = [
-       'PersStats',
-       'BettiCurve', 
-       'PersLandscape',
-       'EntropySummary'
-   ]
-   
-   results = {}
-   for method in methods:
-       extractor = FeatureExtractor(
-           normalize=True,
-           vectorization_method=method
-       )
-       features = extractor.execute('image.nii.gz', 'mask.nii.gz')
-       results[method] = features
-       print(f"{method}: {len(features)} features")
-
-Reusing Extractor for Multiple Images
---------------------------------------
-
-Initialize once, use many times:
-
-.. code-block:: python
-
-   # Initialize extractor once
-   extractor = FeatureExtractor(
-       normalize=True,
-       spacing=(1.0, 1.0, 1.0),
-       vectorization_method='PersStats'
-   )
-   
-   # Process multiple images
-   images = ['scan1.nii.gz', 'scan2.nii.gz', 'scan3.nii.gz']
-   all_features = []
-   
-   for img_path in images:
-       features = extractor.execute(img_path)
-       all_features.append(features)
-
 Working with Different Image Types
 ===================================
 
@@ -273,11 +126,9 @@ Working with Different Image Types
 
 .. code-block:: python
 
-   import SimpleITK as sitk
-   
-   # Load 3D medical image
-   image = sitk.ReadImage('scan.nii.gz')
-   mask = sitk.ReadImage('mask.nii.gz')
+   # Pass file paths: the loader reads the images and their spacing
+   image = 'scan.nii.gz'
+   mask = 'mask.nii.gz'
    
    # Extract features with preprocessing
    extractor = FeatureExtractor(
@@ -292,16 +143,13 @@ Working with Different Image Types
 4D Time Series
 --------------
 
-For 4D images, each time point is processed independently:
+4D images are processed as one 4D cubical complex (H0 to H3 by default):
 
 .. code-block:: python
 
-   # Load 4D image (3D + time)
-   image_4d = sitk.ReadImage('timeseries.nii.gz')
-   
-   # Process first time point
+   # 4D image (3D + time)
    extractor = FeatureExtractor(normalize=True)
-   features = extractor.execute(image_4d)  # Automatically uses first volume
+   features = extractor.execute('timeseries.nii.gz')
 
 Multi-Label Masks
 -----------------
@@ -341,20 +189,14 @@ Best Practices
    
       extractor = FeatureExtractor(spacing=(1.0, 1.0, 1.0))
 
-4. **Start with PersStats for exploration**
-   
-   .. code-block:: python
-   
-      extractor = FeatureExtractor(vectorization_method='PersStats')
-
-5. **Save barcodes for later analysis**
+4. **Save barcodes for later analysis**
    
    .. code-block:: python
    
       extractor = FeatureExtractor(return_barcodes=True)
       features, barcodes = extractor.execute(image, mask)
 
-6. **Use configuration files for reproducibility**
+5. **Use configuration files for reproducibility**
    
    Create a config.yaml and use it consistently across your project.
 
@@ -365,7 +207,6 @@ Performance Tips
 * **Limit max_dimension** - Set to 1 or 2 instead of auto-detection
 * **Use parallel processing** - For batch processing with CLI
 * **Consider image size** - Downsample very large images if appropriate
-* **Choose efficient vectorization** - ``PersStats`` is fastest
 
 See :doc:`faq` for more performance optimization tips.
 
@@ -392,9 +233,5 @@ Handle common errors gracefully:
 Next Steps
 ==========
 
-* :doc:`user_guide/preprocessing` - Detailed preprocessing guide
-* :doc:`user_guide/persistent_homology` - Understanding PH computation
-* :doc:`user_guide/vectorization` - Choosing vectorization methods
-* :doc:`user_guide/batch_processing` - Batch processing workflows
 * :doc:`cli` - Command-line interface reference
 * :doc:`examples/index` - Practical examples

@@ -15,7 +15,8 @@ The ``ph_computer`` module provides functions for computing persistent homology 
 Overview
 ========
 
-This module contains the core functions for computing persistent homology (PH) from image data. It uses the GUDHI library's cubical complex implementation.
+This module contains the core functions for computing persistent homology (PH) from image data. It uses the cubical complex implementation of the `cripser <https://github.com/shizuo-kaji/CubicalRipser_3dim>`_ library.
+Most users should use :class:`~medtda.BarcodeExtractor` or :class:`~medtda.FeatureExtractor`, which also preprocess the image and return barcodes as a dictionary.
 
 **Key Features:**
 
@@ -39,23 +40,23 @@ Quick Start
     # Create a simple 2D image
     image = np.random.rand(50, 50)
 
-    # Compute persistence barcodes
-    barcodes = compute_ph(image, filtration_type='sublevel')
+    # Compute persistence
+    ph_array, dgms = compute_ph(image, filtration='sublevel')
 
-    # barcodes is a dict: {'H0': H0 pairs, 'H1': H1 pairs, ...}
-    print(f"H0 features: {len(barcodes['H0'])}")
-    print(f"H1 features: {len(barcodes['H1'])}")
+    # dgms is a list with one (n, 2) array of [birth, death] per dimension
+    print(f"H0 features: {len(dgms[0])}")
+    print(f"H1 features: {len(dgms[1])}")
 
 With Custom Parameters
 ----------------------
 
 ::
 
-    barcodes = compute_ph(
+    ph_array, dgms = compute_ph(
         image,
-        filtration_type='superlevel',
+        filtration='superlevel',
         construction='V',
-        max_dimension=2
+        maxdim=2
     )
 
 Functions
@@ -73,25 +74,30 @@ Compute persistent homology from an image.
 .. code-block:: python
 
    def compute_ph(
-       image: np.ndarray,
-       filtration_type: str = 'sublevel',
+       image_array: np.ndarray,
+       maxdim: Optional[int] = None,
        construction: str = 'T',
-       max_dimension: int = -1
-   ) -> Dict[int, np.ndarray]
+       filtration: str = 'sublevel',
+       max_value: Optional[float] = None
+   ) -> Tuple[np.ndarray, List[np.ndarray]]
 
 **Parameters:**
 
-* **image** (*np.ndarray*) - Input image (2D or 3D)
-* **filtration_type** (*str*) - ``'sublevel'`` or ``'superlevel'`` (default: ``'sublevel'``)
+* **image_array** (*np.ndarray*) - Input image (2D, 3D or 4D)
+* **maxdim** (*int or None*) - Maximum homology dimension; ``None`` (default) uses ``image_array.ndim - 1``
 * **construction** (*str*) - ``'T'`` or ``'V'`` for cubical complex construction (default: ``'T'``)
-* **max_dimension** (*int*) - Maximum homology dimension to compute, ``-1`` for auto (default: ``-1``)
+* **filtration** (*str*) - ``'sublevel'`` or ``'superlevel'`` (default: ``'sublevel'``)
+* **max_value** (*float or None*) - Value that infinite deaths are capped at; ``None`` uses the image maximum
 
 **Returns:**
 
-* **barcodes** (*dict*) - Dictionary mapping dimension to barcode array
-  
-  * Keys: homology dimensions (0, 1, 2, ...)
-  * Values: NumPy arrays of shape ``(n_features, 2)`` with ``[birth, death]`` columns
+* **ph_array** (*np.ndarray*) - One row per bar, 9 columns: dimension, birth, death,
+  birth coordinates (3), death coordinates (3). Zero-persistence bars are removed and
+  infinite deaths are capped.
+* **dgms** (*list of np.ndarray*) - One ``(n_features, 2)`` array of ``[birth, death]``
+  per dimension
+
+For ``'superlevel'``, the image is negated, so births and deaths are the negated intensities.
 
 **Example:**
 
@@ -104,19 +110,15 @@ Compute persistent homology from an image.
     image = np.random.rand(64, 64, 64)
 
     # Compute H0, H1, H2
-    barcodes = compute_ph(
-        image,
-        filtration_type='sublevel',
-        max_dimension=2
-    )
+    ph_array, dgms = compute_ph(image, filtration='sublevel', maxdim=2)
 
     # Access barcodes by dimension
-    h0_barcode = barcodes['H0']  # Connected components
-    h1_barcode = barcodes['H1']  # Loops/tunnels
-    h2_barcode = barcodes['H2']  # Voids/cavities
+    h0_barcode = dgms[0]  # Connected components
+    h1_barcode = dgms[1]  # Loops/tunnels
+    h2_barcode = dgms[2]  # Voids/cavities
 
     # Each barcode is an array of [birth, death] pairs
-    for birth, death in h1_barcode:
+    for birth, death in h1_barcode[:5]:
         persistence = death - birth
         print(f"H1 feature: birth={birth:.3f}, death={death:.3f}, persistence={persistence:.3f}")
 
@@ -125,7 +127,7 @@ clean_and_cap_ph
 
 .. autofunction:: medtda.ph_computer.clean_and_cap_ph
 
-Clean and cap persistence values to handle infinite persistence.
+Remove zero-persistence bars and cap infinite deaths. ``compute_ph`` already applies it.
 
 **Signature:**
 
@@ -138,24 +140,12 @@ Clean and cap persistence values to handle infinite persistence.
 
 **Parameters:**
 
-* **ph_array** (*np.ndarray*) - Raw persistence barcode array
+* **ph_array** (*np.ndarray*) - Raw cripser output, with columns ``[dimension, birth, death, ...]``
 * **cap_value** (*float*) - Value to cap infinite persistence
 
 **Returns:**
 
-* **cleaned_barcode** (*np.ndarray*) - Cleaned barcode with finite values
-
-**Example:**
-
-::
-
-    from medtda.ph_computer import compute_ph, clean_and_cap_ph
-
-    barcodes = compute_ph(image)
-    
-    # H0 often has infinite persistence features
-    h0_raw = barcodes['H0']
-    h0_clean = clean_and_cap_ph(h0_raw, cap_value=1.0)
+* **cleaned** (*np.ndarray*) - Array with zero-persistence bars removed and finite deaths
 
 Parameters
 ==========
@@ -169,77 +159,58 @@ Build filtration from low to high intensity values.
 
 * Features appear at low intensities (birth)
 * Features disappear at high intensities (death)
-* Use for: bright features on dark background
+* Dark structures (low values) appear first
 
 **superlevel**
 
-Build filtration from high to low intensity values.
+Build filtration from high to low intensity values (the negated image is filtered).
 
 * Features appear at high intensities
-* Features disappear at low intensities  
-* Use for: dark features on bright background
+* Features disappear at low intensities
+* Bright structures (high values) appear first
 
 Example::
 
-    # Dark lesions on bright CT scan
-    barcodes_sublevel = compute_ph(image, filtration_type='sublevel')
+    # Dark structures first
+    ph_sub, dgms_sub = compute_ph(image, filtration='sublevel')
 
-    # Bright lesions on dark background
-    barcodes_superlevel = compute_ph(image, filtration_type='superlevel')
+    # Bright structures first
+    ph_sup, dgms_sup = compute_ph(image, filtration='superlevel')
 
 Construction Method
 -------------------
 
 **T-construction (default)**
 
-* Each voxel becomes a top-dimensional cell
-* More features, finer detail
-* Slightly slower computation
+* Each pixel/voxel becomes a top-dimensional cell (8-neighbourhood in 2D)
 
 **V-construction**
 
-* Each voxel becomes a vertex
-* Fewer features, coarser detail
-* Slightly faster computation
+* Each pixel/voxel becomes a vertex (4-neighbourhood in 2D)
+
+The two give different barcodes for the same image; run time is similar.
 
 Example::
 
-    # T-construction: finer detail
-    barcodes_t = compute_ph(image, construction='T')
-
-    # V-construction: faster computation
-    barcodes_v = compute_ph(image, construction='V')
+    ph_t, dgms_t = compute_ph(image, construction='T')
+    ph_v, dgms_v = compute_ph(image, construction='V')
 
 Max Dimension
 -------------
 
-**-1 (auto)**
+**None (auto)**
 
 Automatically determines max dimension from image:
 
-* 2D images → max_dimension = 1 (H0, H1)
-* 3D images → max_dimension = 2 (H0, H1, H2)
+* 2D images → maxdim = 1 (H0, H1)
+* 3D images → maxdim = 2 (H0, H1, H2)
+* 4D images → maxdim = 3 (H0, H1, H2, H3)
 
-**0**
+**0, 1, 2**
 
-Compute only H0 (connected components)::
+Compute dimensions 0 to ``maxdim``::
 
-    barcodes = compute_ph(image, max_dimension=0)
-    # Returns {0: h0_barcode}
-
-**1**
-
-Compute H0 and H1::
-
-    barcodes = compute_ph(image, max_dimension=1)
-    # Returns {0: h0_barcode, 1: h1_barcode}
-
-**2**
-
-Compute H0, H1, and H2::
-
-    barcodes = compute_ph(image, max_dimension=2)
-    # Returns {0: h0_barcode, 1: h1_barcode, 2: h2_barcode}
+    ph_array, dgms = compute_ph(image, maxdim=1)   # H0 and H1
 
 Homology Dimensions
 ===================
@@ -249,8 +220,8 @@ H0: Connected Components
 
 Represents connected regions in the image::
 
-    h0_barcode = barcodes['H0']
-    
+    h0_barcode = dgms[0]
+
     # Number of significant connected components
     # (persistence > threshold)
     threshold = 0.1
@@ -263,8 +234,8 @@ H1: Loops and Tunnels
 
 Represents 1-dimensional holes::
 
-    h1_barcode = barcodes['H1']
-    
+    h1_barcode = dgms[1]
+
     # Features with high persistence indicate prominent loops
     persistent_loops = h1_barcode[
         (h1_barcode[:, 1] - h1_barcode[:, 0]) > 0.2
@@ -275,8 +246,8 @@ H2: Voids and Cavities
 
 Represents 2-dimensional voids (3D images only)::
 
-    h2_barcode = barcodes['H2']
-    
+    h2_barcode = dgms[2]
+
     # Count significant cavities
     significant_voids = np.sum(
         (h2_barcode[:, 1] - h2_barcode[:, 0]) > 0.15
@@ -297,26 +268,21 @@ Example 1: 2D Image Analysis
     # Load 2D image
     image, metadata = load_image('xray.png')
 
-    # Compute persistence
-    barcodes = compute_ph(
-        image,
-        filtration_type='sublevel',
-        construction='T',
-        max_dimension=1  # H0 and H1 only for 2D
-    )
+    # Compute persistence (H0 and H1 for 2D)
+    ph_array, dgms = compute_ph(image, filtration='sublevel', construction='T', maxdim=1)
 
     # Analyze connected components
-    h0 = barcodes['H0']
+    h0 = dgms[0]
     persistence_h0 = h0[:, 1] - h0[:, 0]
-    
+
     print(f"Connected components: {len(h0)}")
     print(f"Mean persistence: {persistence_h0.mean():.3f}")
     print(f"Max persistence: {persistence_h0.max():.3f}")
 
     # Analyze loops
-    h1 = barcodes['H1']
+    h1 = dgms[1]
     persistence_h1 = h1[:, 1] - h1[:, 0]
-    
+
     print(f"Loops detected: {len(h1)}")
     print(f"Significant loops (p>0.1): {np.sum(persistence_h1 > 0.1)}")
 
@@ -334,30 +300,19 @@ Example 2: 3D Medical Image
     image, _ = load_image('ct_scan.nii.gz')
     mask, _ = load_mask('organ_mask.nii.gz')
 
-    preprocessor = Preprocessor(
-        normalize=True,
-        crop_to_roi=True
-    )
-    processed = preprocessor.preprocess(image, mask)
+    preprocessor = Preprocessor(normalize=True, crop_to_roi=True)
+    processed, info = preprocessor.preprocess(image, mask)
 
     # Compute all homology dimensions
-    barcodes = compute_ph(
-        processed,
-        filtration_type='sublevel',
-        construction='T',
-        max_dimension=2
-    )
+    ph_array, dgms = compute_ph(processed, filtration='sublevel', construction='T', maxdim=2)
 
     # Analyze 3D topology
-    for dim, barcode in barcodes.items():
+    dim_names = {0: 'Connected Components', 1: 'Tunnels', 2: 'Voids'}
+    for dim, barcode in enumerate(dgms):
         persistence = barcode[:, 1] - barcode[:, 0]
-        
-        dim_names = {0: 'Connected Components', 1: 'Tunnels', 2: 'Voids'}
         print(f"\n{dim_names[dim]} (H{dim}):")
         print(f"  Total features: {len(barcode)}")
         print(f"  Mean persistence: {persistence.mean():.4f}")
-        print(f"  Std persistence: {persistence.std():.4f}")
-        print(f"  Max persistence: {persistence.max():.4f}")
 
 Example 3: Comparing Filtrations
 ---------------------------------
@@ -366,41 +321,33 @@ Example 3: Comparing Filtrations
 
     from medtda.ph_computer import compute_ph
 
-    # Dark features (e.g., vessels on bright background)
-    barcodes_sub = compute_ph(ct_image, filtration_type='sublevel')
+    # Dark structures first
+    _, dgms_sub = compute_ph(ct_image, filtration='sublevel')
 
-    # Bright features (e.g., contrast-enhanced regions)
-    barcodes_sup = compute_ph(ct_image, filtration_type='superlevel')
+    # Bright structures first
+    _, dgms_sup = compute_ph(ct_image, filtration='superlevel')
 
     # Compare
-    print("Sublevel filtration:")
-    print(f"  H1 features: {len(barcodes_sub[1])}")
-    
-    print("Superlevel filtration:")
-    print(f"  H1 features: {len(barcodes_sup[1])}")
+    print(f"Sublevel H1 features: {len(dgms_sub[1])}")
+    print(f"Superlevel H1 features: {len(dgms_sup[1])}")
 
 Performance Tips
 ================
 
-1. **Choose appropriate max_dimension:**
-   
-   * For 2D images, max_dimension=1 is usually sufficient
+1. **Choose appropriate maxdim:**
+
+   * For 2D images, maxdim=1 is usually sufficient
    * Computing H2 on 3D images can be slow for large volumes
 
-2. **Construction method:**
-   
-   * Use T-construction for detailed analysis
-   * Use V-construction for faster computation on large images
+2. **Image size:**
 
-3. **Image size:**
-   
    * Downsampling or cropping to ROI can significantly speed up computation
    * Consider preprocessing with ``crop_to_roi=True``
 
-4. **Infinite persistence:**
-   
+3. **Infinite persistence:**
+
    * H0 always has one infinite persistence feature
-   * Use ``clean_and_cap_ph()`` if needed for downstream analysis
+   * ``compute_ph`` caps it at ``max_value`` (by default the image maximum)
 
 See Also
 ========

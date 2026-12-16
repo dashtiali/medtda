@@ -107,7 +107,7 @@ Visit https://github.com/dashtiali/medtda and click "Fork".
 
 .. code-block:: bash
 
-    conda create -n medtda-dev python=3.9
+    conda create -n medtda-dev python=3.10
     conda activate medtda-dev
 
 3. Install in Development Mode
@@ -464,23 +464,17 @@ Style Guide
     import numpy as np
     from scipy import stats
     
-    from medtda.base import BaseVectorizer
+    from medtda.base import validate_barcode
     
     
-    MAX_FEATURES = 1000  # Constant
-    
-    
-    class NewVectorizer(BaseVectorizer):
-        """Class docstring."""
-        
-        def __init__(self, resolution: int = 100):
-            """Initialize vectorizer."""
-            self.resolution = resolution
-        
-        def vectorize(self, barcodes: Dict[int, np.ndarray]) -> np.ndarray:
-            """Vectorize barcodes."""
-            # Implementation
-            pass
+    def new_vectorizer(barcode, resolution: int = 100, sample_range=None) -> np.ndarray:
+        """Vectorize one barcode (an (n, 2) array of birth/death pairs)."""
+        barcode = validate_barcode(barcode)
+        # Implementation
+        pass
+
+Vectorizers are plain functions in ``medtda/vectorizers.py``, registered by
+name in the ``VECTORIZATION_METHODS`` dictionary at the end of that module.
 
 Type Hints
 ----------
@@ -591,10 +585,10 @@ Test individual functions in isolation.
 
     def test_normalize_minmax():
         """Test minmax normalization."""
-        from medtda.utils import normalize
+        from medtda.utils import normalize_image
         
-        data = np.array([1, 2, 3, 4, 5])
-        normalized = normalize(data, method='minmax')
+        data = np.array([1, 2, 3, 4, 5], dtype=float)
+        normalized = normalize_image(data, method='minmax')
         
         assert normalized.min() == 0
         assert normalized.max() == 1
@@ -629,9 +623,9 @@ Test with multiple inputs.
 .. code-block:: python
 
     @pytest.mark.parametrize("method,expected_count", [
-        ('PersStats', 13),
-        ('BettiCurve', 100),
-        ('PersImage', 400),
+        ('PersStats', 114),  # 38 per dimension x H0-H2 on a 3D image
+        ('BettiCurve', 300),
+        ('PersImage', 1200),
     ])
     def test_vectorization_methods(method, expected_count, sample_image):
         """Test different vectorization methods."""
@@ -783,7 +777,7 @@ Reporting Issues
 
 **Bug reports:**
 
-Use the bug report template:
+Open an issue that includes:
 
 - Clear title
 - Steps to reproduce
@@ -794,7 +788,7 @@ Use the bug report template:
 
 **Feature requests:**
 
-Use the feature request template:
+Open an issue that includes:
 
 - Clear description of feature
 - Use case / motivation
@@ -823,7 +817,6 @@ Recognition
 
 All contributors are recognized:
 
-- Listed in ``AUTHORS.md``
 - Acknowledged in release notes
 - GitHub contributors page
 - Our gratitude and appreciation! 🎉
@@ -836,4 +829,3 @@ See Also
 - :doc:`faq` - Frequently asked questions
 - `GitHub Repository <https://github.com/dashtiali/medtda>`_
 - `Issue Tracker <https://github.com/dashtiali/medtda/issues>`_
-- `Discussions <https://github.com/dashtiali/medtda/discussions>`_

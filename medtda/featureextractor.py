@@ -180,6 +180,7 @@ class FeatureExtractor:
         Type of filtration for persistent homology.
     construction : {'T', 'V'}, default='T'
         Type of cubical complex construction:
+
         - 'T': T-construction (pixels/voxels as top-cells, 8-neighborhood in 2D)
         - 'V': V-construction (pixels/voxels as 0-cells, 4-neighborhood in 2D)
     max_dimension : int, default=-1
@@ -407,7 +408,8 @@ class FeatureExtractor:
         Parameters
         ----------
         random_state : int
-            Random seed used by 'Atol' and 'AdaptiveTemplate' when fitting.
+            Random seed used by 'Atol', 'AdaptiveTemplate' and the BoW / VLAD
+            methods when fitting.
         """
         self.random_state = random_state
 
@@ -1085,6 +1087,7 @@ class FeatureExtractor:
         -------
         features : OrderedDict
             Feature dictionary with keys following naming convention:
+
             - Dict-based methods (e.g., PersStats): '{method}_{dimension}_{feature_name}'
             - Array-based methods (e.g., BettiCurve): '{method}_{dimension}_f{index}'
             - Spectral features (if enabled): 'big_laplacian_c{isovalue}_{feature}'

@@ -48,21 +48,12 @@ where m is fixed.
 Vectorization Strategies
 ========================
 
-MedTDA provides 8 different vectorization methods, each with different properties and use cases.
+Sections 1-8 describe the summaries in detail; sections 9-14 give short descriptions of the other methods, with references. Parameters and output lengths of all 20 methods are listed in :doc:`../api/vectorizers`.
 
 1. Persistence Statistics
 --------------------------
 
 **Idea:** Compute statistical summaries of persistence values.
-
-**Features Extracted (38 total):**
-
-* **Birth times**
-* **Death times**
-* **Midpoints**
-* **Lifespans**
-* **Count** 
-* **Entropy**
 
 **Output Size:** 38 features
 
@@ -89,8 +80,6 @@ where :math:`L_\mu` is the weighted sum of all persistence values:
 
    L_\mu = \sum_{[p,q] \in B} \mu_{p,q} \cdot (q-p)
 
-This vectorization was independently introduced and used in multiple works, providing a simple yet effective baseline for classification tasks.
-
 **Example:**
 
 ::
@@ -98,18 +87,12 @@ This vectorization was independently introduced and used in multiple works, prov
     from medtda.vectorizers import persistence_stats
     
     stats = persistence_stats(barcode)
-    # Returns array of length ~13 with interpretable values
+    # Returns a dict of 38 named features, e.g. stats['lifespans_mean']
 
 2. Betti Curves
 ---------------
 
 **Idea:** Count features alive at each filtration value.
-
-**Process:**
-
-1. Sample filtration values uniformly
-2. At each value, count features alive (birth ≤ value < death)
-3. Result is a curve: filtration value → count
 
 **Output Size:** Configurable (default: 100)
 
@@ -139,15 +122,7 @@ where :math:`\mathbb{1}` is the indicator function that equals 1 when the condit
 3. Persistence Images
 ----------------------
 
-**Idea:** Create a 2D histogram of (birth, persistence) weighted by persistence.
-
-**Process:**
-
-1. Transform barcode to (birth, persistence) coordinates
-2. Create 2D grid
-3. Place Gaussian kernel at each point
-4. Weight by persistence
-5. Flatten to 1D vector
+**Idea:** Smooth the (birth, persistence) points with Gaussians and sample on a grid.
 
 **Output Size:** resolution² (default: 20² = 400)
 
@@ -163,10 +138,8 @@ Persistence images transform each barcode interval [p,q] into the birth-persiste
 
 **Typical choices:**
 
-* Weighting: :math:`f(x,y) = y/\lambda_{\text{max}}` for :math:`0 < y < \lambda_{\text{max}}` (longer persistence → higher weight)
-* Gaussian kernel: :math:`\psi_{p,q}(x,y) = (1/2\pi\sigma^2) \exp(-(x-p)^2 + (y-(q-p))^2)/(2\sigma^2))`
-
-where :math:`\lambda_{\text{max}}` is the maximum persistence in the barcode.
+* Weighting: :math:`f(x,y) = y/\lambda_{\text{max}}` for :math:`0 < y < \lambda_{\text{max}}` (longer persistence → higher weight), where :math:`\lambda_{\text{max}}` is the maximum persistence. MedTDA's ``persistence_image`` uses the constant weight :math:`f = 1`.
+* Gaussian kernel: :math:`\psi_{p,q}(x,y) = \frac{1}{2\pi\sigma^2} \exp\left(-\frac{(x-p)^2 + (y-(q-p))^2}{2\sigma^2}\right)`, with :math:`\sigma` = ``bandwidth``
 
 **Vectorization:** The surface is discretized on a regular grid and flattened into a 1D vector. For a resolution of :math:`m \times m`, this produces a feature vector of dimension :math:`m^2`.
 
@@ -177,19 +150,12 @@ where :math:`\lambda_{\text{max}}` is the maximum persistence in the barcode.
     from medtda.vectorizers import persistence_image
     
     pi = persistence_image(barcode, bandwidth=0.2, resolution=20)
-    # Returns 20×20 array, flatten for ML: pi.flatten()
+    # Returns a flattened array of length 400 (20×20)
 
 4. Persistence Landscapes
 --------------------------
 
 **Idea:** Functional representation using piecewise linear functions.
-
-**Process:**
-
-1. Create landscape functions from barcode
-2. Sample multiple landscape levels
-3. Sample each function at regular intervals
-4. Concatenate all samples
 
 **Output Size:** num_landscapes × resolution (default: 5 × 100 = 500)
 
@@ -208,11 +174,11 @@ This creates a triangular function that:
 * Decreases linearly from (p+q)/2 to q
 * Has maximum value (q-p)/2 at the midpoint
 
-The **k-th landscape function** :math:`\Lambda^k_\mu : \mathbb{R} \to \mathbb{R}` is defined by taking, at each point t, the k-th largest value among all tent functions:
+The **k-th landscape function** :math:`\Lambda^k_\mu : \mathbb{R} \to \mathbb{R}` is defined by taking, at each point t, the k-th largest value among all tent functions, where an interval of multiplicity :math:`\mu_{p,q}` contributes :math:`\mu_{p,q}` copies of its tent:
 
 .. math::
 
-   \Lambda^k_\mu(t) = k\text{-th largest value in } \{\mu_{p,q} \cdot \Delta([p,q],t) : [p,q] \in B\}
+   \Lambda^k_\mu(t) = k\text{-th largest value of } \Delta([p,q],t),\ [p,q] \in B \text{ (with multiplicity)}
 
 **Alternative definition:** 
 
@@ -220,7 +186,7 @@ The **k-th landscape function** :math:`\Lambda^k_\mu : \mathbb{R} \to \mathbb{R}
 
    \Lambda^k_\mu(t) = \sup\left\{s \geq 0 : \left(\sum_{[p,q] \in B} \mathbb{1}_{[t-s,t+s] \subset [p,q]} \cdot \mu_{p,q}\right) \geq k\right\}
 
-**Stability:** Persistence landscapes are stable with respect to the bottleneck distance, making them theoretically well-founded for statistical analysis.
+**Stability:** :math:`\|\Lambda^k(B_1) - \Lambda^k(B_2)\|_\infty \leq d_B(B_1, B_2)` for every k [Bubenik2015]_.
 
 **Example:**
 
@@ -229,25 +195,18 @@ The **k-th landscape function** :math:`\Lambda^k_\mu : \mathbb{R} \to \mathbb{R}
     from medtda.vectorizers import persistence_landscape
     
     landscape = persistence_landscape(barcode, resolution=100, num_landscapes=5)
-    # Returns 5×100 array, flatten for ML: landscape.flatten()
+    # Returns a flattened array of length 500 (5 landscapes × 100 points)
 
 5. Persistence Silhouettes
 ---------------------------
 
-**Idea:** Average persistence landscape weighted by persistence.
-
-**Process:**
-
-1. Compute landscape functions
-2. Weight by persistence
-3. Average across all features
-4. Sample at regular intervals
+**Idea:** Weighted average of the tent functions of all bars.
 
 **Output Size:** Configurable (default: 100)
 
 **Mathematical Definition:**
 
-The persistence silhouette is a weighted average of landscape-like functions. Given a weight function :math:`w:B \to \mathbb{R}_+` (typically :math:`w_{p,q} = (q-p)^\alpha` for some :math:`\alpha \geq 0`), the silhouette is:
+The persistence silhouette [Chazal2014]_ is a weighted average of landscape-like functions. Given a weight function :math:`w:B \to \mathbb{R}_+` (typically :math:`w_{p,q} = (q-p)^\alpha` for some :math:`\alpha \geq 0`), the silhouette is:
 
 .. math::
 
@@ -260,6 +219,8 @@ where :math:`\Delta([p,q],t) = \max(\min(t-p, q-t), 0)` is the tent function.
 * :math:`\alpha = 0`: All features weighted equally
 * :math:`\alpha = 1`: Features weighted by persistence (longer bars → more influence)
 * :math:`\alpha = 2`: Quadratic weighting emphasizes long-lived features
+
+In MedTDA, :math:`\alpha` is the ``weight`` parameter (default 1).
 
 **Example:**
 
@@ -274,13 +235,6 @@ where :math:`\Delta([p,q],t) = \max(\min(t-p, q-t), 0)` is the tent function.
 -------------------
 
 **Idea:** Information-theoretic features from persistence distribution.
-
-**Process:**
-
-1. Normalize persistence values
-2. Treat as probability distribution
-3. Compute entropy and related measures
-4. Sample distribution at intervals
 
 **Output Size:** Configurable (default: 100)
 
@@ -319,15 +273,19 @@ where :math:`\mathbb{1}_{p \leq t < q}` is the indicator function (equals 1 if f
 7. Persistence Lifespan
 ------------------------
 
-**Idea:** Histogram of persistence values.
+**Idea:** Total lifespan of the features alive at each filtration value.
 
-**Process:**
+**Mathematical Definition:**
 
-1. Extract all persistence values
-2. Create histogram with fixed bins
-3. Normalize to probability distribution
+The lifespan curve (Chung & Lawson [Chung2022]_) is
 
-**Output Size:** Configurable (default: 100 bins)
+.. math::
+
+   L(t) = \sum_{[p,q] \in B} \mathbb{1}_{p \leq t < q} \cdot \mu_{p,q} \cdot (q-p)
+
+**Vectorization:** The curve is sampled at regular intervals.
+
+**Output Size:** Configurable (default: 100)
 
 **Example:**
 
@@ -343,17 +301,11 @@ where :math:`\mathbb{1}_{p \leq t < q}` is the indicator function (equals 1 if f
 
 **Idea:** Fixed-size encoding using symmetric tropical polynomial invariants of the barcode.
 
-**Process:**
-
-1. Convert barcode intervals to (birth, lifespan) representation
-2. Sort intervals by lifespan in descending order
-3. Evaluate 7 fixed symmetric tropical polynomial functions
-
 **Output Size:** 7 features (fixed, independent of barcode size)
 
 **Mathematical Definition:**
 
-Tropical coordinates use **tropical algebra**, where standard operations (+, ×) are replaced by (max, +).
+Tropical coordinates (Kališnik [Kalisnik2019]_) use **tropical algebra**, where standard operations (+, ×) are replaced by (max, +).
 
 Given a barcode B with intervals sorted by lifespan :math:`\lambda_i = q_i - p_i` in descending order (so :math:`\lambda_1 \geq \lambda_2 \geq \cdots \geq \lambda_n`):
 
@@ -377,7 +329,9 @@ where :math:`r` is a scalar parameter (default 28) and :math:`M = \max_i \left(\
 
 Features F1–F4 are set to 0 when fewer bars are available than required (e.g. F4 = 0 if fewer than 4 bars exist).
 
-**Stability:** Tropical coordinates are stable with respect to the bottleneck distance — small changes in the barcode produce bounded changes in coordinate values.
+**Stability:** F1–F4 change by at most a constant multiple of the bottleneck distance (each
+lifespan moves by at most twice that distance). The sums F5–F7 are not bottleneck-stable,
+since many short bars can add up.
 
 **Example:**
 
@@ -388,64 +342,64 @@ Features F1–F4 are set to 0 when fewer bars are available than required (e.g. 
     coords = persistence_tropical_coordinates(barcode, r=28)
     # Returns array of length 7
 
-Combining Methods
-=================
+9. Persistence Curves
+---------------------
 
-Use multiple vectorization methods together:
+**Idea:** A general curve :math:`P(t) = \sum_{b \le t < d} \psi(b, d)` over the bars
+alive at :math:`t`, where the choice of :math:`\psi` gives Betti curves, lifespan curves
+and other summaries [Chung2022]_. With a width :math:`\sigma`, the hard window is replaced
+by a Gaussian one, so the curve is smooth.
 
-::
+10. Euler Characteristic Curve
+------------------------------
 
-    from medtda.vectorizers import (
-        persistence_stats,
-        betti_curve,
-        persistence_image
-    )
-    import numpy as np
-    
-    # Extract using multiple methods
-    stats = persistence_stats(barcode)
-    curve = betti_curve(barcode, resolution=100)
-    image = persistence_image(barcode, resolution=20).flatten()
-    
-    # Concatenate all features
-    combined = np.concatenate([stats, curve, image])
-    
-    print(f"Combined feature vector size: {len(combined)}")
-    # Size: 13 + 100 + 400 = 513
+**Idea:** The alternating sum of the Betti curves of all dimensions,
+:math:`\chi(t) = \sum_k (-1)^k \beta_k(t)` [Richardson2014]_. Unlike the other methods, it
+combines all homology dimensions into one curve. It can also be computed from the image
+without persistent homology (see :doc:`shape_spectral`).
 
-Multi-Dimensional Barcodes
-===========================
+11. Algebraic Coordinates
+-------------------------
 
-Vectorize each homology dimension separately:
+Fixed-size vectors of polynomials in the birth and death values:
 
-::
+* **Carlsson coordinates:** five polynomial invariants of births, deaths and lifespans
+  [Adcock2016]_.
+* **Complex polynomial:** the diagram points, seen as complex numbers, are the roots of a
+  polynomial whose coefficients form the vector [DiFabio2015]_.
+* **Topological vector:** the largest values of
+  :math:`\min(\|x - y\|_\infty, d(x, \Delta), d(y, \Delta))` over pairs of points
+  :math:`x, y`, where :math:`d(\cdot, \Delta)` is the distance to the diagonal
+  [Carriere2015]_.
 
-    from medtda import BarcodeExtractor
-    from medtda.vectorizers import persistence_image
-    import numpy as np
-    
-    # Extract barcodes
-    extractor = BarcodeExtractor(max_dimension=2)
-    barcodes = extractor.execute(image_3d)
-    
-    # Vectorize each dimension
-    features = {}
-    for dim in [0, 1, 2]:
-        if len(barcodes[f'H{dim}']) > 0:
-            pi = persistence_image(barcodes[f'H{dim}'], resolution=20)
-            features[f'H{dim}'] = pi.flatten()
-        else:
-            # Handle empty barcodes
-            features[f'H{dim}'] = np.zeros(400)
-    
-    # Concatenate all dimensions
-    all_features = np.concatenate([
-        features['H0'],
-        features['H1'],
-        features['H2']
-    ])
-    
-    print(f"Total feature vector: {len(all_features)}")  # 1200
+12. ATOL
+--------
+
+**Idea:** Cluster the points of all training diagrams (k-means); each cluster centre gives
+one feature, a sum of decreasing functions of the distances from the diagram points to the
+centre [Royer2021]_. The centres are learned, so the method needs fitting.
+
+13. Template Functions
+----------------------
+
+**Idea:** Evaluate a set of functions ("templates") on the diagram in birth-lifespan
+coordinates and sum them over the points [Perea2023]_. ``template_function`` uses tent
+functions on a regular grid that covers the training diagrams; ``adaptive_template`` learns
+elliptical templates where the training points are dense, with a Gaussian mixture model
+[Tymochko2019]_.
+
+14. Persistence Codebooks
+-------------------------
+
+**Idea:** As in bag-of-words models for text and images, the points of the training
+diagrams are clustered into a codebook, and each diagram is described by its points
+relative to the codewords [Zielinski2021]_:
+
+* **PBoW:** the number of points assigned to each k-means codeword.
+* **sPBoW (stable):** soft assignment to the components of a Gaussian mixture model,
+  which makes the vector stable to small changes in the diagram.
+* **PVLAD / sPVLAD:** the sum of differences between the points and their codewords,
+  with k-means or a Gaussian mixture model.
 
 See Also
 ========

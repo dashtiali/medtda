@@ -97,8 +97,9 @@ Normalize image intensities using various methods.
        image_array: np.ndarray,
        method: str = 'minmax',
        mask: Optional[np.ndarray] = None,
-       label: Optional[int] = 1,
-       clip_percentiles: Optional[Tuple[float, float]] = None
+       label: Optional[int] = None,
+       clip_percentiles: Optional[Tuple[float, float]] = None,
+       reference: Optional[np.ndarray] = None
    ) -> np.ndarray
 
 **Parameters:**
@@ -106,7 +107,7 @@ Normalize image intensities using various methods.
 * **image_array** (*np.ndarray*) - Input image array
 * **method** (*str*) - Normalization method: ``'minmax'``, ``'zscore'``, or ``'robust'``
 * **mask** (*np.ndarray or None*) - Optional mask (normalize masked region only)
-* **label** (*int or None*) - For multi-label masks, which label to consider as foreground
+* **label** (*int or None*) - For multi-label masks, which label to consider as foreground (``None``: any non-zero value)
 * **clip_percentiles** (*tuple or None*) - If provided, clip values to (lower_percentile, upper_percentile) before normalization. For example, (1, 99) clips to 1st and 99th percentiles. Set to None to disable clipping.
 
 **Returns:**
@@ -117,7 +118,7 @@ Normalize image intensities using various methods.
 
 * **minmax:** Scales to [0, 1] range
 * **zscore:** Mean=0, std=1
-* **robust:** Median=0, IQR=1
+* **robust:** (x − median) / IQR
 
 **Example:**
 
@@ -131,7 +132,7 @@ Normalize image intensities using various methods.
     # Z-score normalization
     norm_zscore = normalize_image(image, method='zscore')
 
-    # Robust normalization (good for outliers)
+    # Robust normalization (median and IQR)
     norm_robust = normalize_image(image, method='robust')
 
     # Normalize only inside mask
@@ -156,16 +157,18 @@ Apply a binary mask to an image.
 .. code-block:: python
 
    def apply_mask(
-       image: np.ndarray,
+       image_array: np.ndarray,
        mask: np.ndarray,
-       background_value: float = 0.0
+       background_value: float = 0,
+       label: Optional[int] = None
    ) -> np.ndarray
 
 **Parameters:**
 
-* **image** (*np.ndarray*) - Input image
-* **mask** (*np.ndarray*) - Binary mask
+* **image_array** (*np.ndarray*) - Input image
+* **mask** (*np.ndarray*) - Binary or multi-label mask
 * **background_value** (*float*) - Value for masked-out pixels
+* **label** (*int or None*) - Label to keep (``None``: any non-zero value)
 
 **Returns:**
 
@@ -196,13 +199,13 @@ Extract a single label from a multi-label mask.
 
    def extract_label_from_mask(
        mask: np.ndarray,
-       label: int
+       label: Optional[int] = None
    ) -> np.ndarray
 
 **Parameters:**
 
 * **mask** (*np.ndarray*) - Multi-label mask
-* **label** (*int*) - Label value to extract
+* **label** (*int or None*) - Label value to extract (``None``: any non-zero value)
 
 **Returns:**
 
@@ -235,19 +238,22 @@ Crop image to ROI bounding box with optional padding.
    def crop_to_roi(
        image: np.ndarray,
        mask: np.ndarray,
-       padding: int = 0
-   ) -> Tuple[np.ndarray, np.ndarray]
+       padding: int = 1,
+       label: Optional[int] = None
+   ) -> Tuple[np.ndarray, np.ndarray, dict]
 
 **Parameters:**
 
 * **image** (*np.ndarray*) - Input image
 * **mask** (*np.ndarray*) - Binary mask defining ROI
-* **padding** (*int*) - Padding in pixels on all sides
+* **padding** (*int*) - Padding in pixels on all sides (default: 1)
+* **label** (*int or None*) - Label defining the ROI (``None``: any non-zero value)
 
 **Returns:**
 
 * **cropped_image** (*np.ndarray*) - Cropped image
 * **cropped_mask** (*np.ndarray*) - Cropped mask
+* **crop_info** (*dict*) - ``'bbox'``, ``'original_shape'``, ``'cropped_shape'``, ``'roi_size'``, ``'reduction_factor'``
 
 **Example:**
 
@@ -256,10 +262,10 @@ Crop image to ROI bounding box with optional padding.
     from medtda.utils import crop_to_roi
 
     # Crop to ROI bounding box
-    cropped_img, cropped_mask = crop_to_roi(image, mask)
+    cropped_img, cropped_mask, crop_info = crop_to_roi(image, mask)
 
     # Crop with 10-pixel padding
-    cropped_img, cropped_mask = crop_to_roi(
+    cropped_img, cropped_mask, crop_info = crop_to_roi(
         image,
         mask,
         padding=10
@@ -283,22 +289,23 @@ Compute image statistics.
 .. code-block:: python
 
    def get_image_statistics(
-       image: np.ndarray,
-       mask: Optional[np.ndarray] = None
+       image_array: np.ndarray,
+       mask: Optional[np.ndarray] = None,
+       label: Optional[int] = None
    ) -> dict
 
 **Parameters:**
 
-* **image** (*np.ndarray*) - Input image
+* **image_array** (*np.ndarray*) - Input image
 * **mask** (*np.ndarray or None*) - Optional mask
+* **label** (*int or None*) - Label to use in a multi-label mask
 
 **Returns:**
 
 * **stats** (*dict*) - Dictionary with statistics:
   
   * ``'mean'``, ``'std'``, ``'min'``, ``'max'``
-  * ``'median'``, ``'q25'``, ``'q75'``
-  * ``'shape'``, ``'dtype'``
+  * ``'median'``, ``'q1'`` (25th percentile), ``'q3'`` (75th percentile)
 
 **Example:**
 
@@ -331,7 +338,7 @@ Validate array dimensions.
 
    def check_array_dimensions(
        array: np.ndarray,
-       expected_ndim: int,
+       expected_dims: Union[int, Tuple[int, ...]],
        name: str = 'array'
    ) -> None
 
@@ -346,10 +353,13 @@ Validate array dimensions.
     from medtda.utils import check_array_dimensions
 
     # Validate 3D image
-    check_array_dimensions(image, expected_ndim=3, name='image')
+    check_array_dimensions(image, expected_dims=3, name='image')
 
     # Validate 2D mask
-    check_array_dimensions(mask_2d, expected_ndim=2, name='mask')
+    check_array_dimensions(mask_2d, expected_dims=2, name='mask')
+
+    # Accept 3D or 4D
+    check_array_dimensions(volume, expected_dims=(3, 4), name='volume')
 
 safe_divide
 ~~~~~~~~~~~
@@ -402,11 +412,15 @@ Example 1: Complete Preprocessing Pipeline
         target_spacing=(1.0, 1.0, 1.0)
     )
 
-    # Step 2: Extract liver from multi-label mask
-    liver_mask = extract_label_from_mask(multi_mask, label=1)
+    # Step 2: Extract liver from multi-label mask (resampled the same way,
+    # with nearest-neighbour interpolation)
+    liver_mask = extract_label_from_mask(
+        resample_image(multi_mask, (0.5, 0.5, 2.0), (1.0, 1.0, 1.0), interpolator='nearest'),
+        label=1
+    )
 
     # Step 3: Crop to liver ROI
-    cropped, cropped_mask = crop_to_roi(
+    cropped, cropped_mask, crop_info = crop_to_roi(
         resampled,
         liver_mask,
         padding=5
@@ -458,7 +472,7 @@ Example 3: ROI-Based Processing
     stats_full = get_image_statistics(image, mask=organ_mask)
 
     # Crop to organ bounding box
-    cropped_img, cropped_mask = crop_to_roi(
+    cropped_img, cropped_mask, crop_info = crop_to_roi(
         image,
         organ_mask,
         padding=10
@@ -517,7 +531,7 @@ Example 5: Multi-Label Processing
 
 ::
 
-    from medtda.utils import extract_label_from_mask
+    from medtda.utils import extract_label_from_mask, crop_to_roi, get_image_statistics
     import numpy as np
 
     # Get all labels
@@ -531,7 +545,7 @@ Example 5: Multi-Label Processing
         binary_mask = extract_label_from_mask(multi_label_mask, label)
         
         # Crop to this label's ROI
-        cropped_img, cropped_mask = crop_to_roi(
+        cropped_img, cropped_mask, crop_info = crop_to_roi(
             image,
             binary_mask,
             padding=5
@@ -604,7 +618,7 @@ Pattern 4: Label Extraction and Cropping
     binary = extract_label_from_mask(multi_mask, label=2)
     
     # Crop to bounding box
-    cropped_img, cropped_mask = crop_to_roi(image, binary, padding=10)
+    cropped_img, cropped_mask, crop_info = crop_to_roi(image, binary, padding=10)
 
 Performance Tips
 ================
@@ -617,15 +631,16 @@ Performance Tips
 
 2. **Crop before normalize:**
    
-   Reduces computation::
+   Reduces computation (without a mask, the two orders normalize with
+   different statistics, so the results differ)::
    
        # Faster
-       cropped, _ = crop_to_roi(image, mask)
+       cropped, _, _ = crop_to_roi(image, mask)
        normalized = normalize_image(cropped)
        
        # Slower
        normalized = normalize_image(image)
-       cropped, _ = crop_to_roi(normalized, mask)
+       cropped, _, _ = crop_to_roi(normalized, mask)
 
 3. **Reuse masks:**
    
@@ -635,8 +650,8 @@ Performance Tips
        tumor_mask = extract_label_from_mask(multi_mask, label=2)
        
        # Use multiple times
-       cropped1, _ = crop_to_roi(image1, tumor_mask)
-       cropped2, _ = crop_to_roi(image2, tumor_mask)
+       cropped1, _, _ = crop_to_roi(image1, tumor_mask)
+       cropped2, _, _ = crop_to_roi(image2, tumor_mask)
 
 See Also
 ========

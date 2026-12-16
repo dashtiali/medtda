@@ -14,6 +14,7 @@ Preprocessing transforms raw medical images into a standardized format suitable 
 * **Resampling** - Change voxel spacing (3D/4D only)
 * **Windowing** - Apply intensity windowing (CT images)
 * **Masking** - Apply binary or multi-label masks
+* **Channels** - Split colour images or combine multi-sequence images
 * **ROI Cropping** - Reduce computation by cropping to region of interest
 
 All preprocessing is configured through ``FeatureExtractor`` parameters.
@@ -28,6 +29,8 @@ Supported Image Formats
 * JPEG (.jpg, .jpeg)
 * TIFF (.tif, .tiff)
 * BMP (.bmp)
+* PGM (.pgm)
+* DICOM (.dcm, .dicom; single slices)
 
 .. code-block:: python
 
@@ -49,22 +52,20 @@ Requires SimpleITK:
 * NIfTI (.nii, .nii.gz)
 * NRRD (.nrrd)
 * MetaImage (.mha, .mhd)
+* DICOM (.dcm, .dicom files, or a series directory)
 
 .. code-block:: python
 
-   import SimpleITK as sitk
    from medtda import FeatureExtractor
    
-   # Load 3D medical image
-   image = sitk.ReadImage('scan.nii.gz')
-   
+   # Pass the file path: the loader reads the image and its spacing
    extractor = FeatureExtractor()
-   features = extractor.execute(image)
+   features = extractor.execute('scan.nii.gz')
 
 File Paths vs Arrays
 ---------------------
 
-MedTDA accepts both file paths and NumPy/SimpleITK arrays:
+MedTDA accepts file paths and NumPy arrays:
 
 .. code-block:: python
 
@@ -80,10 +81,48 @@ MedTDA accepts both file paths and NumPy/SimpleITK arrays:
    mask_array = np.random.randint(0, 2, (100, 100, 50))
    features = extractor.execute(image=image_array, mask=mask_array)
    
-   # Using SimpleITK images
+   # SimpleITK images must be converted to NumPy arrays first
    import SimpleITK as sitk
    image_sitk = sitk.ReadImage('scan.nii.gz')
-   features = extractor.execute(image=image_sitk)
+   features = extractor.execute(image=sitk.GetArrayFromImage(image_sitk))
+
+Resampling (``spacing``) needs the original spacing, which is read from the file. Arrays
+carry no spacing, so with arrays resampling is skipped (with a warning).
+
+DICOM
+-----
+
+Pass a ``.dcm`` file for a single slice or a directory for a series (needs SimpleITK).
+Rescale slope and intercept are applied, so CT values are in Hounsfield units:
+
+.. code-block:: python
+
+   features = extractor.execute('ct_series/', 'mask.nii.gz')
+
+Colour and Multi-Channel Images
+===============================
+
+By default colour images are converted to grey. To keep the colour information, split them
+into channels: ``channel_mode='rgb'`` (R, G, B) or ``'hed'`` (haematoxylin, eosin and DAB by
+colour deconvolution, for H&E histology). ``channel_names`` selects a subset:
+
+.. code-block:: python
+
+   extractor = FeatureExtractor(channel_mode='hed', channel_names=['H', 'E'])
+   features = extractor.execute('slide.png')
+
+For multi-sequence images (e.g. MRI T1, T2, FLAIR), pass a mapping of channel name to image;
+one mask is used for all channels:
+
+.. code-block:: python
+
+   extractor = FeatureExtractor(normalize=True)
+   features = extractor.execute({'T1': 't1.nii.gz', 'FLAIR': 'flair.nii.gz'},
+                                'mask.nii.gz')
+
+Each channel goes through the preprocessing and persistent homology steps on its own, and
+feature names include the channel (``PersStats_H_H0_...``, ``PersStats_T1_H0_...``). See
+:doc:`../api/channels`.
 
 Intensity Normalization
 ========================
@@ -154,6 +193,23 @@ Uses median and interquartile range:
 
 **Pros:** Very robust to outliers
 
+Normalization Region
+--------------------
+
+``normalize_region`` sets which voxels the normalization statistics come from:
+
+* ``'roi'`` (default): the ROI of the mask (the whole image without a mask)
+* ``'image'``: the whole image, before cropping
+* ``'nonzero'``: the non-zero voxels of the whole image, before cropping (e.g. the brain
+  of a skull-stripped MRI)
+
+``'image'`` and ``'nonzero'`` keep the contrast between the ROI and the surrounding tissue;
+``'roi'`` removes it.
+
+.. code-block:: python
+
+   extractor = FeatureExtractor(normalize=True, normalize_region='nonzero')
+
 Resampling and Spacing
 =======================
 
@@ -176,13 +232,7 @@ Specify target spacing in mm (or image units):
        spacing=(0.5, 0.5, 2.0)  # Higher resolution in xy, lower in z
    )
 
-For 2D images:
-
-.. code-block:: python
-
-   extractor = FeatureExtractor(
-       spacing=(0.25, 0.25)  # 2D spacing
-   )
+Resampling applies to 3D/4D images only; ``spacing`` is ignored for 2D images.
 
 Why Resample?
 -------------
@@ -315,6 +365,10 @@ Simple foreground/background masks:
        mask='binary_mask.nii.gz'  # 0=background, >0=foreground
    )
 
+With ``label=None`` (default) every non-zero value is foreground. If the mask has several
+labels, they are merged into one region and a warning is shown once; set ``label`` to use a
+single one. (Before 0.2.0 the default was ``label=1``.)
+
 Multi-Label Masks
 -----------------
 
@@ -361,8 +415,10 @@ Control what value to assign to masked-out regions:
    # Set background to 0 (common)
    extractor = FeatureExtractor(background_value=0)
    
-   # Set background to minimum image value
-   extractor = FeatureExtractor(background_value=None)  # Auto-detect
+   # Auto-detect (default): with normalization, below every ROI value
+   # (-1, or 1 below the floor of the lowest ROI value if that is lower);
+   # without normalization, 0 for 2D images and -3000 for 3D/4D and DICOM images
+   extractor = FeatureExtractor(background_value=None)
    
    # Set background to specific value
    extractor = FeatureExtractor(background_value=-1000)  # E.g., air in CT
@@ -479,13 +535,14 @@ For standalone preprocessing without feature extraction:
    )
    
    # Preprocess image
-   image_preprocessed, mask_preprocessed = preprocessor.execute(
+   image_preprocessed, info = preprocessor.preprocess(
        image='scan.nii.gz',
        mask='mask.nii.gz'
    )
    
-   # Returns NumPy arrays
+   # Returns a NumPy array and a dictionary of what was done
    print(image_preprocessed.shape)
+   print(info['transforms'])
 
 Best Practices
 ==============
@@ -528,6 +585,6 @@ Next Steps
 ==========
 
 * :doc:`persistent_homology` - Understanding PH computation
-* :doc:`vectorization` - Choosing vectorization methods
+* :doc:`vectorization` - Vectorization methods
 * :doc:`batch_processing` - Processing multiple images
 * :doc:`../api/preprocessor` - Preprocessor API reference

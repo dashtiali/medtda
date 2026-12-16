@@ -20,9 +20,10 @@ Key Features
 
 * **🎯 Easy-to-use**: Simple scikit-learn-style API with sensible defaults
 * **🔧 Flexible**: Support for 2D, 3D, and 4D medical images with comprehensive preprocessing
-* **⚡ Efficient**: Optimized persistent homology computation using cripser and GUDHI
-* **📊 Comprehensive**: 8 vectorization methods for different use cases
-* **🏥 Medical Image Support**: Built-in support for NIfTI, NRRD, MHA, MHD, and common 2D formats
+* **⚡ Efficient**: Cubical persistent homology with cripser; vectorization with GUDHI
+* **📊 Comprehensive**: 20 vectorization methods, with ranges and models fitted on training data
+* **🧭 Beyond intensity**: Filtrations of derived scalar fields, LBP point clouds, Euler characteristic transform, spectral features, diagram distances and kernels
+* **🏥 Medical Image Support**: Built-in support for NIfTI, NRRD, MHA, MHD, DICOM, and common 2D formats, including colour (RGB, H&E) and multi-sequence images
 * **💻 CLI Support**: Command-line interface for batch processing and integration with pipelines
 * **⚙️ Configurable**: YAML configuration files with extensive parameter control
 

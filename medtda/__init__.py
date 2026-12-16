@@ -10,6 +10,7 @@ Supported Formats
 - 3D/4D images: NIfTI (.nii, .nii.gz), NRRD (.nrrd), MHA (.mha), MHD (.mhd), DICOM (.dcm, .dicom, series directories)
 
 Main modules:
+
 - ph_computer: Persistent homology computation
 - vectorizers: Vectorization methods for persistence diagrams
 - spectral: BIG-Laplacian spectral features of images (beyond persistent homology)
@@ -22,6 +23,7 @@ Main modules:
 - utils: Helper functions
 
 Main classes:
+
 - FeatureExtractor: Extract vectorized TDA features from medical images
 - BarcodeVectorizer: Scikit-learn transformer for vectorizing barcodes
 - BarcodeExtractor: Extract raw persistence barcodes

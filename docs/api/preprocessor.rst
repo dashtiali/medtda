@@ -102,15 +102,19 @@ Constructor Parameters
    * - ``normalize_method``
      - str
      - Normalization method: ``'minmax'``, ``'zscore'``, or ``'robust'`` (default: ``'minmax'``)
+   * - ``normalize_region``
+     - str
+     - Voxels the normalization statistics come from: ``'roi'`` (default), ``'image'``
+       or ``'nonzero'`` (whole image before cropping); see below
    * - ``clip_percentiles``
      - tuple or None
      - Clip intensities to ``(lower, upper)`` percentiles before normalization (default: ``None``)
    * - ``background_value``
      - float or None
-     - Background pixel value (auto-detected if ``None``)
+     - Background pixel value; if ``None``, chosen automatically (see below)
    * - ``label``
      - int or None
-     - Extract specific label from multi-label mask (default: ``1``)
+     - Extract specific label from multi-label mask; ``None`` (default) means any non-zero value is foreground
    * - ``crop_to_roi``
      - bool
      - Crop to ROI bounding box (default: ``True``)
@@ -136,7 +140,8 @@ Main preprocessing method that applies all configured operations.
    def preprocess(
        self,
        image: Union[str, Path, np.ndarray],
-       mask: Optional[Union[str, Path, np.ndarray]] = None
+       mask: Optional[Union[str, Path, np.ndarray]] = None,
+       label: Optional[int] = <preprocessor's label>
    ) -> Tuple[np.ndarray, Dict]
 
 **Parameters:**
@@ -149,7 +154,7 @@ Main preprocessing method that applies all configured operations.
 * **preprocessed_image** (*np.ndarray*) - Preprocessed image
 * **metadata** (*dict*) - Dictionary with keys: ``'original_range'``, ``'final_range'``,
   ``'transforms'``, ``'background_value'``, ``'original_shape'``, ``'final_shape'``,
-  ``'label'``, ``'crop_info'``
+  ``'label'``, ``'crop_info'``, ``'roi_mask'``
 
 **Processing Order:**
 
@@ -201,6 +206,29 @@ Robust normalization using percentiles::
 
 **Formula:** ``(x - median) / IQR`` where IQR is the interquartile range (75th - 25th percentile)
 
+Normalization Region
+--------------------
+
+``normalize_region`` sets which voxels the statistics above are computed from:
+
+* ``'roi'`` (default): the ROI of the mask (the whole image without a mask)
+* ``'image'``: the whole image, before cropping
+* ``'nonzero'``: the non-zero voxels of the whole image, before cropping (e.g. the brain
+  of a skull-stripped MRI)
+
+``'image'`` and ``'nonzero'`` keep the contrast between the ROI and the surrounding tissue;
+``'roi'`` removes it. ``clip_percentiles`` uses the same voxels.
+
+Background Value
+----------------
+
+With a mask, voxels outside the ROI are set to ``background_value``. If it is ``None``:
+
+* with normalization: ``-1``, or 1 below the floor of the lowest ROI value if that is
+  lower (z-score and robust values can be below ``-1``)
+* without normalization, 2D images: ``0``
+* without normalization, 3D/4D images and DICOM: ``-3000`` (below the CT Hounsfield range)
+
 Windowing
 =========
 
@@ -237,7 +265,7 @@ Crop to Bounding Box with Padding
     )
     
     # Crops to ROI bounding box with 10-pixel border
-    cropped = preprocessor.preprocess(image, mask)
+    cropped, info = preprocessor.preprocess(image, mask)
 
 Multi-Label Mask Handling
 ==========================
@@ -254,7 +282,7 @@ Extract Specific Label
     )
     
     # Only processes the tumor region
-    tumor_region = preprocessor.preprocess(image, multi_label_mask)
+    tumor_region, info = preprocessor.preprocess(image, multi_label_mask)
 
 Complete Example
 ================
@@ -318,7 +346,7 @@ For manual step-by-step control, individual preprocessing functions from the ``u
     binary_mask = extract_label_from_mask(multi_label_mask, label=2)
 
     # Step 3: Crop to ROI
-    cropped_image, cropped_mask = crop_to_roi(
+    cropped_image, cropped_mask, crop_info = crop_to_roi(
         resampled,
         binary_mask,
         padding=5
@@ -340,7 +368,7 @@ Pattern 1: Minimal Preprocessing
 Just normalization::
 
     preprocessor = Preprocessor(normalize=True)
-    processed = preprocessor.preprocess(image)
+    processed, info = preprocessor.preprocess(image)
 
 Pattern 2: CT Preprocessing
 ----------------------------
@@ -352,7 +380,7 @@ Resampling + windowing + normalization::
         window=(40, 400),
         normalize=True
     )
-    processed = preprocessor.preprocess(ct_image)
+    processed, info = preprocessor.preprocess(ct_image)
 
 Pattern 3: ROI-Focused Analysis
 --------------------------------
@@ -366,7 +394,7 @@ Extract and crop to specific region::
         normalize=True,
         normalize_method='robust'
     )
-    processed = preprocessor.preprocess(image, multi_label_mask)
+    processed, info = preprocessor.preprocess(image, multi_label_mask)
 
 Pattern 4: No Preprocessing
 ----------------------------
@@ -374,7 +402,7 @@ Pattern 4: No Preprocessing
 Use raw image values::
 
     preprocessor = Preprocessor(normalize=False)
-    processed = preprocessor.preprocess(image)
+    processed, info = preprocessor.preprocess(image)
     # Returns image unchanged (just validates it)
 
 See Also

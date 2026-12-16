@@ -131,7 +131,7 @@ class BarcodeVectorizer(BaseEstimator, TransformerMixin):
         Returns
         -------
         numpy.ndarray
-            Feature matrix of shape (n_samples, n_features_out_).
+            Feature matrix of shape ``(n_samples, n_features_out_)``.
         """
         check_is_fitted(self, 'extractor_')
 

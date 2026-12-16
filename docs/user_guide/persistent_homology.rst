@@ -43,9 +43,9 @@ Sublevel Filtration
 
 Filtration parameter: **intensity threshold** growing from low to high
 
-* Features appear when intensity **exceeds** threshold
-* Captures dark-to-bright structures
-* **Most common choice** for medical images
+* At threshold t, the pixels with intensity **≤ t** are included
+* Dark (low-intensity) structures appear first
+* **Default** in MedTDA
 
 .. code-block:: python
 
@@ -53,26 +53,20 @@ Filtration parameter: **intensity threshold** growing from low to high
        filtration_type='sublevel'  # Default
    )
 
-**Use for:**
+**Example:** In a CT scan:
 
-* General medical image analysis
-* Detecting bright structures (e.g., enhanced tumors on MRI)
-* Standard persistent homology applications
-
-**Example:** In a brain MRI:
-
-* Low threshold → only brightest pixels (CSF, vessels)
+* Low threshold → only the darkest pixels (air, lung)
 * High threshold → most of the image included
-* Features: bright connected regions, their boundaries
+* Features: dark connected regions, and the loops they form
 
 Superlevel Filtration
 ----------------------
 
-Filtration parameter: **intensity threshold** growing from high to low
+Filtration parameter: **intensity threshold** decreasing from high to low
 
-* Features appear when intensity **falls below** threshold  
-* Captures bright-to-dark structures
-* **Less common** but useful for specific applications
+* At threshold t, the pixels with intensity **≥ t** are included
+* Bright (high-intensity) structures appear first
+* Computed on the negated image, so barcode values are the negated intensities
 
 .. code-block:: python
 
@@ -80,30 +74,45 @@ Filtration parameter: **intensity threshold** growing from high to low
        filtration_type='superlevel'
    )
 
-**Use for:**
+**Example:** In a CT scan:
 
-* Analyzing dark structures (e.g., air in CT, hypo-intense lesions)
-* Studying intensity decrease patterns
-* Specific research applications
-
-**Example:** In CT scan:
-
-* High threshold → only darkest pixels (air, lung)
+* High threshold → only the brightest pixels (bone, contrast)
 * Low threshold → entire image
-* Features: dark connected regions
+* Features: bright connected regions
 
 Choosing Filtration Type
 -------------------------
 
+Neither filtration is better in general: on medical image ROIs the two
+often give similar results. If unsure, compute both and compare.
+
+Other Scalar Fields
+-------------------
+
+By default the image intensity is filtered. ``filtrations`` selects other scalar fields,
+each filtered with the same ``filtration_type``:
+
+* ``'intensity'``: the preprocessed image (default)
+* ``'gaussian'``: intensity smoothed with a Gaussian of width ``sigma``
+* ``'gradient'``: gradient magnitude after smoothing with ``sigma``
+* ``'distance'``: depth inside the ROI (distance from its boundary), which describes the
+  shape of the ROI; needs a mask
+* ``'radial'``: distance from a ``center`` (the ROI centroid by default)
+* ``'height'``: height along a ``direction``
+
+A filtration is a name or a mapping with its parameters. Each filtration gives its own
+barcodes and features, and with several of them feature names include the filtration:
+
 .. code-block:: python
 
-   # For bright structures (tumors, vessels, enhancement)
-   extractor = FeatureExtractor(filtration_type='sublevel')
-   
-   # For dark structures (air, cysts, hypo-intense regions)
-   extractor = FeatureExtractor(filtration_type='superlevel')
+   extractor = FeatureExtractor(
+       filtrations=['intensity', 'distance', {'name': 'gaussian', 'sigma': 2}],
+   )
+   features = extractor.execute('scan.nii.gz', 'mask.nii.gz')
+   # 'PersStats_intensity_H0_births_mean', 'PersStats_distance_H0_...',
+   # 'PersStats_gaussian2_H0_...'
 
-**Rule of thumb:** Use ``sublevel`` unless you have a specific reason for ``superlevel``.
+See :doc:`../api/filtrations` and :doc:`../theory/filtrations`.
 
 Cubical Complex Construction
 =============================
@@ -116,8 +125,7 @@ T-Construction
 Pixels/voxels represent **top-cells** (cubes of highest dimension):
 
 * Uses 8-neighborhood connectivity in 2D (26-neighborhood in 3D)
-* Captures more topological features
-* **Standard choice** for most applications
+* **Default** in MedTDA
 
 .. code-block:: python
 
@@ -125,20 +133,12 @@ Pixels/voxels represent **top-cells** (cubes of highest dimension):
        construction='T'  # Default
    )
 
-**Properties:**
-
-* Larger homology groups
-* More detected features
-* Richer topological representation
-* Matches standard image analysis conventions
-
 V-Construction
 --------------
 
 Pixels/voxels represent **0-cells** (vertices):
 
 * Uses 4-neighborhood connectivity in 2D (6-neighborhood in 3D)
-* More conservative connectivity, fewer detected features
 * Alternative construction method
 
 .. code-block:: python
@@ -147,25 +147,37 @@ Pixels/voxels represent **0-cells** (vertices):
        construction='V'
    )
 
-**Properties:**
-
-* Smaller homology groups
-* Fewer detected features
-* More conservative topological representation
-* Experimental/research use
+The two constructions give different barcodes for the same image (e.g. how many
+components versus loops are found), but neither finds more features in general, and
+run time is similar.
 
 Choosing Construction Method
 -----------------------------
 
 .. code-block:: python
 
-   # Standard/recommended approach
+   # Default
    extractor = FeatureExtractor(construction='T')
    
-   # Experimental/alternative approach
+   # Alternative connectivity
    extractor = FeatureExtractor(construction='V')
 
-**Recommendation:** Use ``'T'`` unless conducting methodological research.
+Point Clouds of LBP Landmarks
+=============================
+
+Instead of a cubical complex of the image, ``complex_type='lbp_rips'`` computes
+Vietoris-Rips persistent homology of point clouds of uniform local binary pattern (LBP)
+landmarks: pixels whose LBP code has a given run length ``k`` and start ``r``. Each point
+cloud gives its own barcodes, and feature names include it (``PersStats_k3r0_H0_...``):
+
+.. code-block:: python
+
+   extractor = FeatureExtractor(complex_type='lbp_rips')
+   extractor.set_lbp_params(run_lengths=(3, 4), max_points=500)
+   features = extractor.execute('image.png', 'mask.png')
+
+``max_points`` subsamples large point clouds and ``max_edge_length`` limits the Rips
+complex; both reduce run time. See :doc:`../api/lbp`.
 
 Homology Dimensions
 ===================
@@ -228,7 +240,7 @@ When ``max_dimension=-1`` (default):
 
 * 2D images → compute H₀ and H₁
 * 3D images → compute H₀, H₁, and H₂
-* 4D images → compute H₀, H₁, H₂
+* 4D images → compute H₀, H₁, H₂, H₃
 
 This provides reasonable defaults for different image types.
 
@@ -366,16 +378,16 @@ Complete analysis with all features:
    
    features, barcodes = extractor.execute('image.nii.gz', 'mask.nii.gz')
 
-Dark Structure Analysis
------------------------
+Superlevel Configuration
+------------------------
 
-Analyzing dark structures (superlevel):
+Using the superlevel filtration:
 
 .. code-block:: python
 
    extractor = FeatureExtractor(
        normalize=True,
-       filtration_type='superlevel',  # Dark structures
+       filtration_type='superlevel',  # Bright structures appear first
        construction='T',
        max_dimension=1,
        vectorization_method='PersStats'
@@ -388,22 +400,25 @@ Compare sublevel and superlevel:
 
 .. code-block:: python
 
-   # Bright structures
+   # Dark structures first
    extractor_sub = FeatureExtractor(
        filtration_type='sublevel',
        vectorization_method='PersStats'
    )
-   features_bright = extractor_sub.execute(image, mask)
+   features_sub = extractor_sub.execute(image, mask)
    
-   # Dark structures
+   # Bright structures first
    extractor_super = FeatureExtractor(
        filtration_type='superlevel',
        vectorization_method='PersStats'
    )
-   features_dark = extractor_super.execute(image, mask)
+   features_super = extractor_super.execute(image, mask)
    
-   # Combine both
-   combined_features = {**features_bright, **features_dark}
+   # Combine both (both use the same feature names, so add a prefix)
+   combined_features = {
+       **{f'sub_{k}': v for k, v in features_sub.items()},
+       **{f'super_{k}': v for k, v in features_super.items()},
+   }
 
 Performance Considerations
 ==========================
@@ -414,7 +429,7 @@ Computation Time
 Factors affecting computation time:
 
 1. **Image size** - Linear to cubic scaling
-2. **Max dimension** - H₂ much slower than H₁
+2. **Max dimension** - computing H₂ adds time
 3. **ROI size** - Cropping significantly speeds up computation
 4. **Image complexity** - More features → longer computation
 
@@ -442,15 +457,14 @@ Optimization Strategies
 Typical Computation Times
 --------------------------
 
-Approximate times on a standard workstation:
+Persistent homology alone, measured on one workstation with random-noise images
+(a worst case; smoothed images were about twice as fast):
 
-* **2D image (512×512):** < 1 second
-* **3D image (128×128×64), H₀+H₁:** 1-5 seconds
-* **3D image (128×128×64), H₀+H₁+H₂:** 5-30 seconds
-* **3D image (256×256×128), H₀+H₁:** 10-60 seconds
-* **3D image (256×256×128), H₀+H₁+H₂:** 1-10 minutes
+* **2D image (512×512):** about 0.7 seconds
+* **3D image (128×128×64), H₀+H₁:** about 11 seconds
+* **3D image (128×128×64), H₀+H₁+H₂:** about 12 seconds
 
-Times vary significantly based on image content and complexity.
+Times vary with hardware, image content, and ROI cropping.
 
 Memory Usage
 ------------
@@ -460,12 +474,6 @@ Memory scales with:
 * Image size (storing cubical complex)
 * Number of features detected
 * Maximum dimension
-
-**Typical usage:**
-
-* 2D images: < 1 GB
-* Small 3D (128³): 1-2 GB
-* Large 3D (256³): 4-16 GB
 
 Use ROI cropping to reduce memory requirements.
 
@@ -501,7 +509,6 @@ Troubleshooting
 
 **Features seem incorrect**
 
-* Verify ``filtration_type`` matches your structures (bright vs dark)
 * Check preprocessing (normalization, windowing)
 * Visualize barcodes to inspect raw PH output
 * Ensure mask is properly aligned with image
@@ -509,13 +516,12 @@ Troubleshooting
 Best Practices
 ==============
 
-1. **Use sublevel filtration** for most applications
-2. **Use T-construction** as standard choice
-3. **Set max_dimension explicitly** instead of auto-detect for reproducibility
-4. **Enable return_barcodes** during development to inspect raw output
-5. **Document PH parameters** for reproducibility
-6. **Start with max_dimension=1** for exploration, add H₂ if needed
-7. **Optimize with ROI cropping** for large images
+1. **Use T-construction** as standard choice
+2. **Set max_dimension explicitly** instead of auto-detect for reproducibility
+3. **Enable return_barcodes** during development to inspect raw output
+4. **Document PH parameters** for reproducibility
+5. **Start with max_dimension=1** for exploration, add H₂ if needed
+6. **Optimize with ROI cropping** for large images
 
 Next Steps
 ==========
@@ -523,5 +529,5 @@ Next Steps
 * :doc:`vectorization` - Converting barcodes to feature vectors
 * :doc:`../theory/persistent_homology` - Mathematical background
 * :doc:`../theory/barcodes_diagrams` - Understanding barcodes
-* :doc:`../api/ph_computer` - PHComputer API reference
+* :doc:`../api/ph_computer` - ph_computer API reference
 * :doc:`../examples/basic_usage` - Practical examples

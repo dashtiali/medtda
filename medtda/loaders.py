@@ -31,6 +31,7 @@ def load_image(path: Union[str, Path], as_gray: bool = True) -> Tuple[np.ndarray
     Load image from file (auto-detects format).
     
     Supports:
+
     - 2D formats: PNG, JPG, JPEG, TIFF, PGM
     - 3D/4D formats: NIfTI (.nii, .nii.gz), NRRD (.nrrd), MHA (.mha), MHD (.mhd)
     - DICOM: single files (.dcm, .dicom) and DICOM series directories
@@ -50,6 +51,7 @@ def load_image(path: Union[str, Path], as_gray: bool = True) -> Tuple[np.ndarray
         Loaded image as numpy array.
     metadata : dict
         Dictionary containing image metadata:
+
         - 'spacing': Pixel/voxel spacing (tuple)
         - 'origin': Image origin coordinates (tuple)
         - 'direction': Direction cosines (tuple or None for 2D)

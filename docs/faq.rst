@@ -16,25 +16,9 @@ Installation and Setup
 How do I install MedTDA?
 ------------------------
 
-**Basic installation:**
-
 .. code-block:: bash
 
     pip install medtda
-
-**From source:**
-
-.. code-block:: bash
-
-    git clone https://github.com/dashtiali/medtda.git
-    cd medtda
-    pip install -e .
-
-**With optional dependencies:**
-
-.. code-block:: bash
-
-    pip install medtda[visualization,notebook]
 
 See :doc:`installation` for detailed instructions.
 
@@ -44,15 +28,8 @@ What are the system requirements?
 **Minimum:**
 
 - Python 3.10+
-- 4 GB RAM
-- NumPy, SciPy
-
-**Recommended:**
-
-- Python 3.9+
-- 16 GB RAM
-- GUDHI, scikit-learn
-- GPU (for large-scale processing)
+- Dependencies (NumPy, SciPy, GUDHI, cripser, SimpleITK, ...) are installed by pip
+- RAM needs grow with image size; 3D volumes need more than 2D images
 
 Can I use MedTDA on Windows/Mac/Linux?
 ---------------------------------------
@@ -60,8 +37,8 @@ Can I use MedTDA on Windows/Mac/Linux?
 Yes! MedTDA is cross-platform and works on:
 
 - **Windows** 10/11
-- **macOS** 10.14+
-- **Linux** (Ubuntu 18.04+, CentOS 7+, etc.)
+- **macOS** 11+
+- **Linux** (glibc 2.27+, e.g. Ubuntu 18.04+)
 
 Installation is the same on all platforms via pip.
 
@@ -86,7 +63,7 @@ Dependencies won't install - what should I do?
 
    .. code-block:: bash
 
-       python --version  # Should be 3.8+
+       python --version  # Should be 3.10+
 
 4. **Install build tools** (if compiling from source):
 
@@ -111,15 +88,19 @@ What file formats are supported?
 **3D Medical Images:**
 
 - NIFTI (``.nii``, ``.nii.gz``) ✓ Recommended
-- DICOM (``.dcm``) ✓
-- NRRD (``.nrrd``, ``.nhdr``) ✓
-- Analyze (``.hdr/.img``) ✓
+- DICOM (``.dcm``, ``.dicom``, or a DICOM series directory) ✓
+- NRRD (``.nrrd``) ✓
+- MetaImage (``.mha``, ``.mhd``) ✓
 
 **2D Images:**
 
 - PNG (``.png``) ✓
 - TIFF (``.tiff``, ``.tif``) ✓
 - JPEG (``.jpg``, ``.jpeg``) ✓
+- BMP (``.bmp``), PGM (``.pgm``) ✓
+
+Colour images are converted to grey, or split into RGB or H&E channels with
+``channel_mode`` (see :doc:`user_guide/preprocessing`).
 
 **Arrays:**
 
@@ -135,13 +116,13 @@ Yes! MedTDA works with any dimensionality:
 - **2D images:** H0 (connected components) and H1 (loops)
 - **3D images:** H0, H1, and H2 (voids)
 
-For 2D, set ``max_dimension=1``:
+The maximum dimension is set automatically from the image (``max_dimension=-1``):
 
 .. code-block:: python
 
     from medtda import FeatureExtractor
     
-    extractor = FeatureExtractor(max_dimension=1)
+    extractor = FeatureExtractor()
     features = extractor.execute('2d_image.png')
 
 Common Errors and Solutions
@@ -166,15 +147,7 @@ ValueError: Image and mask shapes don't match
        print(f"Image: {image.shape}")
        print(f"Mask: {mask.shape}")
 
-2. **Resample mask to match image:**
-
-   .. code-block:: python
-
-       from medtda.utils import resample_mask
-       
-       mask_resampled = resample_mask(mask, image.shape)
-
-3. **Verify loading:**
+2. **Verify loading:**
 
    .. code-block:: python
 
@@ -189,12 +162,12 @@ MemoryError: Unable to allocate array
 
 **Solutions:**
 
-1. **Downsample the image:**
+1. **Downsample the image** (3D/4D files with spacing metadata):
 
    .. code-block:: python
 
        extractor = FeatureExtractor(
-           spacing=(2.0, 2.0, 2.0)  # Halve resolution each axis
+           spacing=(2.0, 2.0, 2.0)  # resample to 2 mm voxels
        )
 
 2. **Crop to ROI:**
@@ -209,6 +182,14 @@ MemoryError: Unable to allocate array
 3. **Process 2D slices instead of 3D volume**
 
 4. **Use a machine with more RAM**
+
+My features changed after upgrading to 0.2.0
+--------------------------------------------
+
+The default ``label`` is now ``None`` (any non-zero mask value is foreground) instead of
+``1``; a mask with several labels gives a warning, and ``label=1`` restores the old
+behaviour. Some fixes, such as the automatic background value with z-score or robust
+normalization, can also change features. See :ref:`upgrading` for the full list.
 
 Empty barcodes / No features detected
 --------------------------------------
@@ -226,7 +207,7 @@ Empty barcodes / No features detected
        roi_voxels = np.sum(mask > 0)
        print(f"ROI voxels: {roi_voxels}")
 
-2. **Wrong filtration type:**
+2. **Try the other filtration type:**
 
    .. code-block:: python
 
@@ -240,10 +221,10 @@ Empty barcodes / No features detected
 
        extractor = FeatureExtractor(normalize=True)
 
-RuntimeError: GUDHI failed to compute
---------------------------------------
+Errors during persistent homology computation
+---------------------------------------------
 
-**Problem:** Underlying GUDHI library error.
+**Problem:** The PH backend (cripser) fails on the input.
 
 **Solutions:**
 
@@ -281,70 +262,30 @@ Feature Extraction Questions
 Which vectorization method should I use?
 -----------------------------------------
 
-**Quick guide:**
-
-- **Need interpretable features?** → ``PersStats``
-- **For machine learning?** → ``PersImage``
-- **Want to see evolution over scale?** → ``BettiCurve``
-- **Statistical analysis?** → ``PersLandscape``
-- **Single complexity measure?** → ``EntropySummary``
+No method is best in general: which works well depends on the data and the
+task. Compare a few on your data. See :doc:`user_guide/vectorization` for what
+each method computes.
 
 How do I choose between sublevel and superlevel?
 -------------------------------------------------
 
-**Sublevel filtration** (default):
+- **Sublevel** (default): grows from low to high intensities
+- **Superlevel**: grows from high to low intensities
 
-- Grows components from **low** to **high** intensities
-- Good for **dark features** (e.g., vessels in angiography, cells in microscopy)
-- Most common choice
+Neither filtration is better in general: on medical image ROIs the two
+often give similar results. If unsure, compute both and compare.
 
-**Superlevel filtration:**
-
-- Grows components from **high** to **low** intensities
-- Good for **bright features** (e.g., lesions in T2 MRI, enhancing tumors)
-
-**Try both** and visualize to decide:
-
-.. code-block:: python
-
-    from medtda import FeatureExtractor
-    
-    # Sublevel
-    extractor_sub = FeatureExtractor(filtration_type='sublevel')
-    features_sub, barcodes_sub = extractor_sub.execute(image, return_barcodes=True)
-    
-    # Superlevel
-    extractor_sup = FeatureExtractor(filtration_type='superlevel')
-    features_sup, barcodes_sup = extractor_sup.execute(image, return_barcodes=True)
-    
-    # Compare number of features
-    print(f"Sublevel: {len(barcodes_sub[1])} H1 features")
-    print(f"Superlevel: {len(barcodes_sup[1])} H1 features")
+See :doc:`theory/filtrations` for details.
 
 What dimensions should I compute (H0, H1, H2)?
 -----------------------------------------------
 
-**Homology dimensions:**
-
-- **H0** (dimension 0): Connected components
-  
-  - Always present
-  - Counts separate objects/regions
-  
-- **H1** (dimension 1): Loops/holes
-  
-  - Cavities, vessels, circular structures
-  - Most informative for many applications
-  
-- **H2** (dimension 2): Voids/cavities
-  
-  - Only for 3D images
-  - Computationally expensive
-  - Often less informative than H0/H1
+H0 = connected components, H1 = loops, H2 = voids (3D only, most expensive);
+see :doc:`theory/persistent_homology`.
 
 **Recommendations:**
 
-- **2D images:** ``max_dimension=1`` (H0, H1)
+- **2D images:** default (H0, H1)
 - **3D exploratory analysis:** ``max_dimension=1`` (faster)
 - **3D detailed analysis:** ``max_dimension=2`` (complete)
 
@@ -359,7 +300,7 @@ What dimensions should I compute (H0, H1, H2)?
 How many features will I get?
 ------------------------------
 
-**It depends on the vectorization method:**
+**It depends on the vectorization method** (counts are per homology dimension):
 
 .. list-table::
    :header-rows: 1
@@ -369,7 +310,7 @@ How many features will I get?
      - Feature Count
      - Notes
    * - ``PersStats``
-     - 13
+     - 38
      - Fixed size
    * - ``BettiCurve``
      - 100 (default)
@@ -381,11 +322,14 @@ How many features will I get?
      - 500 (5×100)
      - ``num_landscapes × resolution``
    * - ``EntropySummary``
-     - 1
-     - Single value per dimension
+     - 100 (default)
+     - Configurable via ``resolution``
    * - ``PersSilhouette``
      - 100 (default)
      - Configurable
+
+Default lengths of all 20 methods are listed in :doc:`api/vectorizers`. With several
+filtrations, channels or LBP point clouds, each one gives its own set of features.
 
 **Configuring size:**
 
@@ -404,13 +348,12 @@ Performance and Optimization
 How long does processing take?
 -------------------------------
 
-**Typical times** (256×256×128 image on standard desktop):
+**Measured PH times** (random noise, one desktop CPU core):
 
-- **Preprocessing:** 1-5 seconds
-- **Persistent homology:** 5-30 seconds
-- **Vectorization:** 0.1-2 seconds
+- **512×512 2D image:** about 0.7 s
+- **128×128×64 3D volume:** about 11-12 s
 
-**Total:** ~10-40 seconds per image
+Real images with an ROI mask are usually faster, since the image is cropped to the ROI.
 
 **Factors affecting speed:**
 
@@ -431,7 +374,7 @@ How can I speed up processing?
 
        extractor = FeatureExtractor(spacing=(2.0, 2.0, 2.0))
 
-2. **Crop to ROI:**
+2. **Crop to ROI** (on by default when a mask is given):
 
    .. code-block:: python
 
@@ -443,32 +386,16 @@ How can I speed up processing?
 
        extractor = FeatureExtractor(max_dimension=1)  # Skip H2
 
-4. **Use faster vectorization:**
+4. **Parallel batch processing:**
 
-   .. code-block:: python
+   .. code-block:: bash
 
-       extractor = FeatureExtractor(
-           vectorization_method='PersStats'  # Fastest
-
-5. **Parallel batch processing:**
-
-   .. code-block:: python
-
-       from multiprocessing import Pool
-       
-       with Pool(processes=8) as pool:
-           results = pool.map(process_image, image_paths)
+       medtda cases.csv --workers 8
 
 How much RAM do I need?
 ------------------------
 
-**Estimate:**
-
-- **Small images** (128³): 2-4 GB
-- **Medium images** (256³): 8-16 GB
-- **Large images** (512³): 32-64 GB
-
-**Reduce memory usage:**
+It grows with the number of voxels processed. To reduce memory usage:
 
 1. Downsample with ``spacing``
 2. Crop with ``crop_to_roi=True``
@@ -478,9 +405,9 @@ How much RAM do I need?
 Can I use GPU acceleration?
 ----------------------------
 
-Currently, MedTDA uses CPU-based libraries (GUDHI, NumPy). GPU acceleration is not yet supported but is planned for future releases.
+No. MedTDA uses CPU-based libraries (cripser, GUDHI, NumPy).
 
-For batch processing, **CPU multiprocessing** provides good parallelization:
+For batch processing, use ``--workers`` in the CLI, or CPU multiprocessing:
 
 .. code-block:: python
 
@@ -512,6 +439,9 @@ How do I integrate features with scikit-learn?
         vectorization_method='PersImage'
     )
     
+    # PersImage needs a shared grid: fit on the training images
+    extractor.fit(training_images)
+    
     X = []
     for img_path in training_images:
         features = extractor.execute(img_path)
@@ -525,6 +455,30 @@ How do I integrate features with scikit-learn?
     clf.fit(X, y_train)
 
 See :doc:`examples/batch_workflow` for complete examples.
+
+Why do I get a warning that ``sample_range`` or ``fitted_model`` is not set?
+------------------------------------------------------------------------------
+
+Curves and persistence images need a range shared by all images, and learned methods
+(``Atol``, template functions, BoW / VLAD) need a model. Without them each image is
+vectorized on its own, so features are not comparable across images. Call
+``extractor.fit(train_images, train_masks)`` first, or set the range with
+``set_vectorization_params()``. In the CLI, batch mode fits them for you. See
+:doc:`user_guide/vectorization`.
+
+Can I fit on all my data?
+-------------------------
+
+Fit on the training set only. Fitting on data that includes the test set lets test images
+influence the features (data leakage), which can make results look better than they are.
+In cross-validation, fit inside each fold, e.g. with :class:`~medtda.BarcodeVectorizer` in
+a scikit-learn pipeline. In the CLI, use a ``split`` column and ``--fit-split train``.
+
+Is it safe to load fitted model files?
+--------------------------------------
+
+``load_fitted_models()`` and ``--fitted-model`` read pickle files, which can run arbitrary
+code when loaded. Only load files you created or obtained from a trusted source.
 
 Should I normalize features?
 -----------------------------
@@ -580,7 +534,7 @@ Yes! This often improves performance:
     features = extractor.execute(image)
     
     # features is a flat dict with all method features combined
-    # e.g., {'PersStats_H0_mean': ..., 'BettiCurve_H0_f0': ..., 'PersImage_H0_f0': ...}
+    # e.g., {'PersStats_H0_births_mean': ..., 'BettiCurve_H0_f0': ..., 'PersImage_H0_f0': ...}
     combined = np.array(list(features.values()))
 
 Results Interpretation
@@ -607,23 +561,18 @@ See :doc:`theory/barcodes_diagrams` for details.
 How do I interpret persistence statistics?
 -------------------------------------------
 
-The ``PersStats`` method returns 13 values per dimension:
+The ``PersStats`` method returns 38 values per dimension:
 
-1. **Count:** Number of features
-2. **Mean:** Average persistence
-3. **Std:** Standard deviation of persistence
-4. **Min:** Smallest persistence
-5. **25%:** First quartile
-6. **50%:** Median
-7. **75%:** Third quartile
-8. **Max:** Largest persistence
-9-13. **Additional statistics** (skewness, kurtosis, etc.)
+- For each of **births**, **deaths**, **midpoints** and **lifespans**: mean, std,
+  median, iqr, range, p10, p25, p75, p90 (36 values)
+- **count:** number of bars
+- **entropy:** persistent entropy of the lifespans
 
 **Interpretation:**
 
 - **High count:** Many topological features
-- **High mean/max:** Prominent features
-- **High std:** Diverse feature scales
+- **High lifespan mean/p90:** Prominent features
+- **High lifespan std:** Diverse feature scales
 
 What's a "good" persistence value?
 -----------------------------------
@@ -647,7 +596,7 @@ Why are my features all similar/different between groups?
 
 1. Images are actually similar (expected)
 2. ROIs too small → extract larger context
-3. Wrong filtration type → try both sublevel/superlevel
+3. Try the other filtration type (sublevel/superlevel)
 4. Need different vectorization method
 
 **Too different (high variance):**
@@ -679,12 +628,9 @@ Code runs but gives unexpected results
     import matplotlib.pyplot as plt
     from medtda.plotting import plot_persistence_diagram
     
-    # Visualize processed image
-    plt.imshow(processed[:, :, processed.shape[2]//2], cmap='gray')
-    plt.show()
-    
     # Plot persistence diagram
-    _, barcodes = extractor.execute(image, return_barcodes=True)
+    extractor.set_return_barcodes(True)
+    _, barcodes = extractor.execute(image, mask)
     plot_persistence_diagram(barcodes)
     plt.show()
 
@@ -734,7 +680,7 @@ Processing hangs / takes forever
 3. **Very complex image** → increase ``spacing`` to reduce resolution
 4. **Insufficient RAM** → close other programs, use smaller images
 
-**Add timeout:**
+**Add timeout** (Unix only, ``SIGALRM`` is not available on Windows):
 
 .. code-block:: python
 
@@ -763,12 +709,11 @@ I read the FAQ but still have questions
 2. **Check examples:** :doc:`examples/index`
 3. **GitHub Issues:** `Search existing issues <https://github.com/dashtiali/medtda/issues>`_
 4. **Ask a question:** `Open new issue <https://github.com/dashtiali/medtda/issues/new>`_
-5. **Discussions:** `GitHub Discussions <https://github.com/dashtiali/medtda/discussions>`_
 
 How do I report a bug?
 ----------------------
 
-`Open a bug report <https://github.com/dashtiali/medtda/issues/new?template=bug_report.md>`_ with:
+`Open a bug report <https://github.com/dashtiali/medtda/issues/new>`_ with:
 
 1. **MedTDA version:** ``medtda.__version__``
 2. **Python version:** ``python --version``
@@ -780,7 +725,7 @@ How do I report a bug?
 Can I request a feature?
 ------------------------
 
-Yes! `Open a feature request <https://github.com/dashtiali/medtda/issues/new?template=feature_request.md>`_ describing:
+Yes! `Open a feature request <https://github.com/dashtiali/medtda/issues/new>`_ describing:
 
 1. What you want to do
 2. Why current functionality doesn't work
@@ -804,5 +749,4 @@ See Also
 * :doc:`installation` - Installation guide
 * :doc:`quickstart` - Quick start tutorial
 * :doc:`user_guide` - Complete user guide
-* :doc:`troubleshooting` - Detailed troubleshooting
 * :doc:`contributing` - How to contribute

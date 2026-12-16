@@ -1,6 +1,6 @@
-===========================
+============================
 Command-Line Interface (CLI)
-===========================
+============================
 
 MedTDA provides a powerful command-line interface for feature extraction, batch processing, and integration with pipelines.
 
@@ -47,7 +47,7 @@ With mask and preprocessing:
 
 .. code-block:: bash
 
-   medtda image.nii.gz --mask mask.nii.gz --output-dir ./results \\
+   medtda image.nii.gz --mask mask.nii.gz --output-dir ./results \
        --normalize --spacing 1.0 1.0 1.0
 
 Batch Processing
@@ -55,10 +55,11 @@ Batch Processing
 
 Create a CSV file with your cases:
 
-.. code-block:: csv
+.. code-block:: text
 
    id,image_path,mask_path
-   case001,scan1.nii.gz,mask1.nii.gz   case002,scan2.nii.gz,mask2.nii.gz
+   case001,scan1.nii.gz,mask1.nii.gz
+   case002,scan2.nii.gz,mask2.nii.gz
    case003,scan3.nii.gz,
 
 Process all cases:
@@ -67,18 +68,56 @@ Process all cases:
 
    medtda cases.csv --output-dir ./results --normalize --workers 4
 
+Optional CSV columns:
+
+* ``split`` - used by ``--fit-split`` (e.g. ``train`` / ``test``)
+* one column per channel for multi-sequence images, named with ``--channel-columns``
+  (e.g. ``T1,T2,FLAIR`` instead of ``image_path``)
+
+Other columns are ignored. Relative paths are resolved from the folder where ``medtda`` is
+run, not from the CSV file's folder.
+
 Complete Example
 ----------------
 
 .. code-block:: bash
 
-   medtda cases.csv --output-dir ./results \\
-       --normalize --normalize-method minmax \\
-       --spacing 1.0 1.0 1.0 \\
-       --crop-roi --roi-padding 2 \\
-       --filtration sublevel --max-dimension 2 \\
-       --methods persistence_stats betti_curve \\
+   medtda cases.csv --output-dir ./results \
+       --normalize --normalize-method minmax \
+       --spacing 1.0 1.0 1.0 \
+       --crop-roi --roi-padding 2 \
+       --filtration sublevel --max-dimension 2 \
+       --methods persistence_stats betti_curve \
        --workers 4 --verbose
+
+Fitting on Training Data
+------------------------
+
+Some methods need values learned from a dataset: a shared range for the methods that
+sample a grid (``betti_curve``, ``persistence_image``, ...), a model for the learned methods
+(``atol``, ``template_function``, ``adaptive_template``, the BoW / VLAD methods), the radius
+of ``--ect`` and the value range of ``--spectral``. In batch mode they are fitted
+automatically before the features are computed:
+
+* with ``--fit-split NAME``, only on the CSV rows whose ``split`` column is ``NAME``;
+* otherwise on all rows, with a warning, since test cases in the CSV would leak into the
+  features.
+
+The fitted values are written to ``batch_config.yaml`` (and learned models to
+``fitted_vectorizers.pkl``), so the same fit can be applied to new cases:
+
+.. code-block:: bash
+
+   # One CSV with a split column
+   medtda cases.csv -o ./results --methods betti_curve atol --fit-split train
+
+   # Or: fit on the training CSV, then reuse its configuration for the test CSV
+   medtda train.csv -o ./train --methods betti_curve atol
+   medtda test.csv  -o ./test  --config ./train/batch_config.yaml
+
+Values given with ``--sample-range``, ``--im-range`` or ``--fitted-model`` are used as they
+are. In single file mode nothing is fitted: set these values, or each image is scaled to
+its own range (with a warning).
 
 Command-Line Arguments
 ======================
@@ -181,18 +220,28 @@ Preprocessing Options
       medtda image.nii.gz -o ./results --normalize --normalize-method zscore
       medtda image.nii.gz -o ./results --normalize --normalize-method robust
 
+**--normalize-region** ``{roi,image,nonzero}``
+
+   Voxels the normalization statistics come from: the ROI (default), the whole image, or
+   its non-zero voxels, both before cropping (see :doc:`api/preprocessor`)
+
+   .. code-block:: bash
+
+      medtda image.nii.gz --mask mask.nii.gz -o ./results --normalize --normalize-region nonzero
+
 **--background-value** ``VALUE``
    
    Background value for masked regions
    
    .. code-block:: bash
    
-      medtda image.nii.gz --mask mask.nii.gz -o ./results \\
+      medtda image.nii.gz --mask mask.nii.gz -o ./results \
           --background-value 0
 
 **--label** ``INT``
    
-   Label value for multi-label masks (default: 1)
+   Label value to extract from a multi-label mask. If not set (default), any
+   non-zero value is foreground.
    
    .. code-block:: bash
    
@@ -215,6 +264,34 @@ Preprocessing Options
    .. code-block:: bash
    
       medtda image.nii.gz --mask mask.nii.gz -o ./results --roi-padding 2
+
+Channel Options
+---------------
+
+**--channel-mode** ``{rgb,hed}``
+
+   Split 2D colour images into channels processed separately: ``rgb`` (R, G, B) or ``hed``
+   (haematoxylin, eosin and DAB by colour deconvolution). By default colour images are
+   converted to grey. See :doc:`api/channels`.
+
+**--channel-names** ``NAME [NAME ...]``
+
+   Subset of the channels to use
+
+   .. code-block:: bash
+
+      medtda slide.png -o ./results --channel-mode hed --channel-names H E
+
+**--channel-columns** ``COLUMN [COLUMN ...]``
+
+   Batch mode, multi-sequence images: CSV columns that hold one image path per channel;
+   the column names become channel names. Replaces ``image_path``.
+
+   .. code-block:: bash
+
+      medtda cases.csv -o ./results --channel-columns T1 T2 FLAIR --normalize
+
+Feature names include the channel, e.g. ``persistence_stats_H_H0_births_mean``.
 
 Persistent Homology Options
 ----------------------------
@@ -252,6 +329,27 @@ Persistent Homology Options
       # Compute H0, H1, H2
       medtda image.nii.gz -o ./results --max-dimension 2
 
+**--filtrations** ``NAME [NAME ...]``
+
+   Scalar fields filtered by cubical persistent homology: ``intensity`` (default),
+   ``gaussian``, ``gradient``, ``distance`` (needs a mask), ``radial``, ``height``. With
+   several, feature names include the filtration. Parameters such as ``sigma`` are set in
+   the configuration file. See :doc:`api/filtrations`.
+
+   .. code-block:: bash
+
+      medtda cases.csv -o ./results --filtrations intensity distance gradient
+
+**--complex** ``{cubical,lbp_rips}``
+
+   ``cubical`` (default): cubical persistent homology of the image. ``lbp_rips``:
+   Vietoris-Rips persistent homology of uniform-LBP landmark point clouds, set in the
+   configuration file's ``lbp`` section. See :doc:`api/lbp`.
+
+   .. code-block:: bash
+
+      medtda cases.csv -o ./results --complex lbp_rips
+
 Vectorization Options
 ---------------------
 
@@ -259,16 +357,14 @@ Vectorization Options
    
    Vectorization method(s) (default: persistence_stats)
    
-   Available methods:
-   
-   * ``persistence_stats`` - Statistical summaries
-   * ``betti_curve`` - Betti number curves
-   * ``persistence_image`` - 2D histogram representation
-   * ``persistence_landscape`` - Landscape functions
-   * ``persistence_silhouette`` - Silhouette representation
-   * ``entropy_summary`` - Entropy-based features
-   * ``persistence_lifespan`` - Lifespan distributions
-   * ``persistence_tropical_coordinates`` - Tropical coordinates
+   Available methods (20): ``persistence_stats``, ``betti_curve``,
+   ``persistence_image``, ``persistence_landscape``, ``persistence_silhouette``,
+   ``entropy_summary``, ``persistence_lifespan``, ``persistence_tropical_coordinates``,
+   ``carlsson_coordinates``, ``complex_polynomial``, ``topological_vector``,
+   ``persistence_curve``, ``euler_characteristic_curve``, ``atol``,
+   ``template_function``, ``adaptive_template``, ``persistence_bow``,
+   ``stable_persistence_bow``, ``persistence_vlad``, ``stable_persistence_vlad``.
+   Run ``medtda --help`` for the current list.
    
    .. code-block:: bash
    
@@ -276,7 +372,7 @@ Vectorization Options
       medtda image.nii.gz -o ./results --methods persistence_stats
       
       # Multiple methods
-      medtda image.nii.gz -o ./results \\
+      medtda image.nii.gz -o ./results \
           --methods persistence_stats betti_curve entropy_summary
 
 **--save-barcodes**
@@ -286,6 +382,57 @@ Vectorization Options
    .. code-block:: bash
    
       medtda image.nii.gz -o ./results --save-barcodes
+
+**--sample-range** ``MIN MAX``
+
+   Fixed filtration range for the curve methods (``betti_curve``, ``entropy_summary``,
+   ``euler_characteristic_curve``, ``persistence_curve``, ``persistence_landscape``,
+   ``persistence_lifespan``, ``persistence_silhouette``)
+
+**--im-range** ``B_MIN B_MAX P_MIN P_MAX``
+
+   Fixed birth and persistence range for ``persistence_image``
+
+   .. code-block:: bash
+
+      medtda image.nii.gz -o ./results --methods betti_curve persistence_image \
+          --sample-range 0 1 --im-range 0 1 0 1
+
+**--fitted-model** ``PATH``
+
+   Learned models (``fitted_vectorizers.pkl``) from an earlier batch run, for ``atol``,
+   ``template_function``, ``adaptive_template`` and the BoW / VLAD methods.
+
+   .. warning::
+      This is a pickle file, which can run arbitrary code when loaded. Only use files you
+      created or obtained from a trusted source.
+
+**--fit-split** ``NAME``
+
+   Batch mode: fit ranges and learned models only on the CSV rows whose ``split`` column
+   equals ``NAME`` (see `Fitting on Training Data`_)
+
+**--random-state** ``SEED``
+
+   Seed for the stochastic methods (``atol``, ``adaptive_template``, the BoW / VLAD
+   methods); default ``1``
+
+Additional Features
+-------------------
+
+**--ect**
+
+   Also compute Euler characteristic transform features of the mask (needs a mask).
+   Settings go in the configuration file's ``ect`` section. See :doc:`api/euler`.
+
+**--spectral**
+
+   Also compute BIG-Laplacian spectral features of the ROI. Settings go in the
+   configuration file's ``spectral`` section. See :doc:`api/spectral`.
+
+   .. code-block:: bash
+
+      medtda cases.csv -o ./results --ect --spectral --fit-split train
 
 Parallelization Options
 -----------------------
@@ -334,39 +481,83 @@ Configuration Files
 YAML Format
 -----------
 
-Create a configuration file to store parameters:
+A configuration file can hold every option. This example shows all sections with their
+defaults (``null`` means unset); keep only the ones you need:
 
 .. code-block:: yaml
 
    # config.yaml
    preprocessing:
      normalize: true
-     normalize_method: minmax
+     normalize_method: minmax       # minmax, zscore or robust
+     normalize_region: roi          # roi, image or nonzero
      spacing: [1.0, 1.0, 1.0]
-     window: null
+     window: null                   # [center, width]
      crop_roi: true
-     roi_padding: 2
+     roi_padding: 1
      background_value: null
-     label: 1
-   
+     label: null                    # null: any non-zero value is foreground
+
    persistent_homology:
      filtration: sublevel
      construction: T
-     max_dimension: 2
-   
+     max_dimension: -1              # -1: from the image dimension
+     complex_type: cubical          # or lbp_rips
+     filtrations:                   # names, or a mapping with parameters
+       - intensity
+       - {name: gaussian, sigma: 2}
+
+   channels:
+     mode: null                     # rgb or hed
+     names: null                    # e.g. [H, E]
+     columns: null                  # batch mode, e.g. [T1, T2, FLAIR]
+
+   lbp:                             # used with complex_type: lbp_rips
+     run_lengths: [3, 4]
+     starts: null                   # null: all 8
+     rule: standard
+     planes: [xy, xz, yz]           # 3D only
+     max_edge_length: null
+     max_points: null
+     random_state: 1
+
    vectorization:
-     methods:
-       - persistence_stats
-       - betti_curve
+     methods: [persistence_stats, betti_curve]
+     method_params:                 # per-method parameters
+       betti_curve: {resolution: 50}
      save_barcodes: false
-   
+     sample_range: null             # [min, max]
+     im_range: null                 # [b_min, b_max, p_min, p_max]
+     fitted_model: null             # path to fitted_vectorizers.pkl
+     fit_split: null                # e.g. train
+     random_state: 1
+
+   ect:
+     enabled: false
+     n_directions: 8
+     resolution: 32
+     radius: null                   # null: fitted on the batch
+     smooth: false
+
+   spectral:
+     enabled: false
+     n_isovalues: 9
+     n_eigenvalues: 5
+     value_range: null              # null: fitted on the batch
+     max_cells: null
+
    parallel:
      workers: 4
-   
+
    output:
      output_dir: ./results
      verbose: true
      quiet: false
+
+Filtration parameters, ``method_params`` and the ``lbp``, ``ect`` and ``spectral``
+settings can only be set in the configuration file. Unknown keys in ``method_params``,
+``lbp``, ``ect`` and ``spectral`` are reported as errors. The ``batch_config.yaml`` written
+by each run has the same format and can be passed back with ``--config``.
 
 Using Config Files
 ------------------
@@ -380,14 +571,6 @@ Using Config Files
    medtda cases.csv --config config.yaml --workers 8 --methods persistence_stats
 
 **Priority:** CLI arguments > Config file > Defaults
-
-Benefits
---------
-
-* **Reproducibility** - Same parameters across runs
-* **Documentation** - Self-documenting pipeline
-* **Sharing** - Easy to share exact parameters
-* **Version Control** - Track parameter changes
 
 Examples
 ========
@@ -411,24 +594,24 @@ Single File Examples
 
 .. code-block:: bash
 
-   medtda ct_scan.nii.gz --mask tumor_mask.nii.gz --output-dir ./results \\
-       --normalize --normalize-method minmax \\
-       --spacing 1.0 1.0 1.0 \\
-       --window 40 400 \\
-       --crop-roi --roi-padding 2 \\
-       --filtration sublevel \\
-       --max-dimension 2 \\
-       --methods persistence_stats betti_curve \\
-       --save-barcodes \\
+   medtda ct_scan.nii.gz --mask tumor_mask.nii.gz --output-dir ./results \
+       --normalize --normalize-method minmax \
+       --spacing 1.0 1.0 1.0 \
+       --window 40 400 \
+       --crop-roi --roi-padding 2 \
+       --filtration sublevel \
+       --max-dimension 2 \
+       --methods persistence_stats betti_curve \
+       --save-barcodes \
        --verbose
 
 **Multiple vectorization methods**
 
 .. code-block:: bash
 
-   medtda image.nii.gz --output-dir ./results \\
-       --normalize \\
-       --methods persistence_stats betti_curve entropy_summary \\
+   medtda image.nii.gz --output-dir ./results \
+       --normalize \
+       --methods persistence_stats betti_curve entropy_summary \
        persistence_landscape
 
 **Multi-label mask**
@@ -436,8 +619,8 @@ Single File Examples
 .. code-block:: bash
 
    # Process label 2 from multi-label segmentation
-   medtda image.nii.gz --mask multilabel_mask.nii.gz \\
-       --output-dir ./results \\
+   medtda image.nii.gz --mask multilabel_mask.nii.gz \
+       --output-dir ./results \
        --label 2 --normalize
 
 Batch Processing Examples
@@ -463,13 +646,13 @@ Batch Processing Examples
 
 .. code-block:: bash
 
-   medtda cases.csv --output-dir ./results \\
-       --normalize --normalize-method minmax \\
-       --spacing 1.0 1.0 1.0 \\
-       --crop-roi --roi-padding 1 \\
-       --filtration sublevel --max-dimension 2 \\
-       --methods persistence_stats betti_curve \\
-       --save-barcodes \\
+   medtda cases.csv --output-dir ./results \
+       --normalize --normalize-method minmax \
+       --spacing 1.0 1.0 1.0 \
+       --crop-roi --roi-padding 1 \
+       --filtration sublevel --max-dimension 2 \
+       --methods persistence_stats betti_curve \
+       --save-barcodes \
        --workers 8 --verbose
 
 **Using configuration file**
@@ -483,8 +666,8 @@ Batch Processing Examples
 .. code-block:: bash
 
    # Use config but override workers and methods
-   medtda cases.csv --config config.yaml \\
-       --workers 16 \\
+   medtda cases.csv --config config.yaml \
+       --workers 16 \
        --methods persistence_stats
 
 Output Files
@@ -518,7 +701,8 @@ Batch Mode
 Creates files in output directory:
 
 * ``batch_features.csv`` - All features (one row per case)
-* ``config.yaml`` - Configuration used
+* ``batch_config.yaml`` - Configuration used
+* ``fitted_vectorizers.pkl`` - Fitted learned vectorizers (if a learned method such as ``atol`` is used)
 * ``<id>_barcodes.pkl`` × N - Individual barcodes (if ``--save-barcodes``)
 
 .. code-block:: bash
@@ -531,7 +715,7 @@ Creates:
 
    results/
    ├── batch_features.csv
-   ├── config.yaml
+   ├── batch_config.yaml
    ├── case001_barcodes.pkl
    ├── case002_barcodes.pkl
    └── ...
@@ -539,9 +723,9 @@ Creates:
 batch_features.csv Format
 --------------------------
 
-.. code-block:: csv
+.. code-block:: text
 
-   id,status,error_message,PersStats_H0_mean,PersStats_H0_std,...
+   id,status,error_message,persistence_stats_H0_births_mean,persistence_stats_H0_births_std,...
    case001,success,,0.523,0.142,...
    case002,success,,0.487,0.156,...
    case003,error,File not found,,,
@@ -652,7 +836,7 @@ Nextflow
        
        script:
        """
-       medtda ${cases} --config ${config} \\
+       medtda ${cases} --config ${config} \
            --output-dir . --workers ${task.cpus} --verbose
        """
    }
@@ -664,7 +848,8 @@ Exit Codes
 ----------
 
 * ``0`` - Success
-* ``1`` - Error (file not found, invalid input, processing failed)
+* ``1`` - Error (file not found, invalid input, processing failed), or at least
+  one case failed in batch mode
 * ``130`` - Interrupted by user (Ctrl+C)
 
 Checking Errors
@@ -717,25 +902,25 @@ Speed Optimization
 
 .. code-block:: bash
 
-   # Fast processing (for large batches)
-   medtda cases.csv --output-dir ./results \\
-       --max-dimension 1 \\              # Skip H2
-       --spacing 2.0 2.0 2.0 \\          # Downsample
-       --crop-roi --roi-padding 1 \\    # Reduce image size
-       --methods persistence_stats \\   # Fastest method
-       --workers -1                      # All cores
+   # Fast processing (large batches): skip H2, downsample, crop, all cores
+   medtda cases.csv --output-dir ./results \
+       --max-dimension 1 \
+       --spacing 2.0 2.0 2.0 \
+       --crop-roi --roi-padding 1 \
+       --methods persistence_stats \
+       --workers -1
 
 Memory Optimization
 -------------------
 
 .. code-block:: bash
 
-   # Reduce memory usage
-   medtda cases.csv --output-dir ./results \\
-       --max-dimension 1 \\              # Less memory
-       --spacing 2.0 2.0 2.0 \\          # Smaller images
-       --crop-roi --roi-padding 0 \\    # Minimal ROI
-       --workers 4                       # Limit parallel processes
+   # Reduce memory usage: skip H2, smaller images, minimal ROI, fewer processes
+   medtda cases.csv --output-dir ./results \
+       --max-dimension 1 \
+       --spacing 2.0 2.0 2.0 \
+       --crop-roi --roi-padding 0 \
+       --workers 4
 
 Quality Settings
 ----------------
@@ -743,15 +928,15 @@ Quality Settings
 .. code-block:: bash
 
    # High-quality comprehensive analysis
-   medtda cases.csv --output-dir ./results \\
-       --normalize --normalize-method minmax \\
-       --spacing 1.0 1.0 1.0 \\
-       --crop-roi --roi-padding 2 \\
-       --filtration sublevel \\
-       --construction T \\
-       --max-dimension 2 \\
-       --methods persistence_stats betti_curve entropy_summary \\
-       --save-barcodes \\
+   medtda cases.csv --output-dir ./results \
+       --normalize --normalize-method minmax \
+       --spacing 1.0 1.0 1.0 \
+       --crop-roi --roi-padding 2 \
+       --filtration sublevel \
+       --construction T \
+       --max-dimension 2 \
+       --methods persistence_stats betti_curve entropy_summary \
+       --save-barcodes \
        --workers 8 --verbose
 
 Troubleshooting
@@ -803,6 +988,6 @@ Next Steps
 
 * :doc:`user_guide/batch_processing` - Detailed batch processing guide
 * :doc:`user_guide/preprocessing` - Preprocessing options
-* :doc:`user_guide/vectorization` - Choosing vectorization methods
+* :doc:`user_guide/vectorization` - Vectorization methods
 * :doc:`examples/cli_workflows` - CLI workflow examples
 * :doc:`api/cli` - CLI module API reference

@@ -29,10 +29,11 @@ Features that persist for a long time are considered significant, while short-li
 Homology Groups
 ===============
 
-Persistent homology computes **Betti numbers** at each dimension:
+Persistent homology tracks the homology groups :math:`H_k` of the sets in the filtration;
+their ranks are the **Betti numbers** :math:`\beta_k`:
 
 H0: Connected Components (:math:`\beta_0`)
-------------------------------
+------------------------------------------
 
 **Dimension 0 homology** counts the number of connected components.
 
@@ -48,7 +49,8 @@ H0: Connected Components (:math:`\beta_0`)
 
     Example: Tumor Detection
     
-    As we threshold a CT scan at increasing intensity values:
+    As we threshold a CT scan at decreasing intensity values
+    (superlevel filtration):
     1. Individual bright spots appear (H0 births)
     2. Spots grow larger
     3. Spots merge together (H0 deaths)
@@ -57,12 +59,13 @@ H0: Connected Components (:math:`\beta_0`)
 
 **Properties:**
 
-* Number of H0 features = number of connected components
-* Exactly one H0 feature has infinite persistence (the entire image)
+* At each threshold, the number of H0 bars alive equals :math:`\beta_0`, the number of
+  connected components
+* Exactly one H0 feature never dies (the entire image); MedTDA caps its death at the maximum filtration value
 * Short-lived H0 features often represent noise or small artifacts
 
 H1: Loops and Holes (:math:`\beta_1`)
--------------------------
+-------------------------------------
 
 **Dimension 1 homology** detects loops and circular structures.
 
@@ -78,22 +81,20 @@ H1: Loops and Holes (:math:`\beta_1`)
 
     Example: Blood Vessel Networks
     
-    As we threshold vessel images:
+    In a superlevel filtration of an image with bright vessels:
     1. Individual vessels appear (H0)
     2. Vessels connect into branching networks
     3. Loops form where vessels create circuits (H1 birth)
-    4. Loops fill in at higher thresholds (H1 death)
+    4. Loops fill in when the darker enclosed region enters (H1 death)
     
     Persistent H1 features → Significant vascular loops
 
 **Properties:**
 
 * H1 counts the number of independent loops
-* Robust to small perturbations
-* Captures network connectivity
 
 H2: Voids and Cavities (:math:`\beta_2`)
-----------------------------
+----------------------------------------
 
 **Dimension 2 homology** identifies enclosed 3D voids (only for 3D images).
 
@@ -111,16 +112,16 @@ H2: Voids and Cavities (:math:`\beta_2`)
     
     In a 3D lung CT scan:
     1. Air-filled regions appear as low intensity
-    2. Cysts (enclosed air pockets) form H2 features
-    3. Larger cysts have higher persistence
+    2. Cysts (dark air pockets enclosed by brighter walls) form H2
+       features in a superlevel filtration
+    3. Higher contrast between wall and cyst gives higher persistence
     
     Persistent H2 features → Significant cavities or cysts
 
 **Properties:**
 
 * H2 counts enclosed voids
-* Relevant for 3D volumetric images
-* Detects hollow structures
+* H2 is always empty for 2D images
 
 Birth and Death Times
 ======================
@@ -130,34 +131,17 @@ Birth Time
 
 The **birth time** of a feature is the filtration value (intensity threshold) at which it first appears.
 
-**Mathematical Formulation:**
-
-Persistent homology tracks features through a **persistence module** - a sequence of vector spaces :math:`V = \{V_i \mid 0 \leq i \leq n\}` connected by linear maps :math:`a = \{a_i : V_{i-1} \to V_i\}`:
-
-.. math::
-
-   V_0 \xrightarrow{a_1} V_1 \xrightarrow{a_2} \cdots \xrightarrow{a_n} V_n
-
-where :math:`V_i = H_d(X_i)` is the d-th homology group at filtration step i.
-
-**Birth Identification:** A homology class is born at index p if it first appears in :math:`V_p` but is not in the image of :math:`a_p` (i.e., it's a new feature not inherited from :math:`V_{p-1}`).
-
-**Death Identification:** A feature born at p dies at index q if the homology class becomes part of the image of some map at step q (merging with an older feature or being filled in).
-
-**Index to Value:** The filtration indices are typically mapped to real-valued parameters (intensity thresholds, distance scales, etc.) to obtain birth and death times as real numbers.
+Formally, births and deaths are read from the persistence module of the
+filtration :math:`V_0 \xrightarrow{a_1} V_1 \to \cdots \to V_n`, with
+:math:`V_i = H_d(X_i)` (see *Persistence Modules* in :doc:`barcodes_diagrams`):
+a class is born at step :math:`p` if it lies in :math:`V_p` but not in the
+image of :math:`a_p`, and dies at step :math:`q` when it merges with an older
+class or is filled in.
 
 **Practical Interpretation:**
 
 * Lower birth time means feature appears early in filtration
 * Higher birth time means feature appears late in filtration
-
-**In sublevel filtration:**
-
-* Birth time = intensity at which feature begins
-
-**In superlevel filtration:**
-
-* Birth time = intensity at which feature begins (from high to low)
 
 Death Time
 ----------
@@ -167,15 +151,7 @@ The **death time** of a feature is the filtration value at which it disappears.
 **Practical Interpretation:**
 
 * Death - Birth = Persistence (lifespan)
-* Features never dying have infinite persistence
-
-**In sublevel filtration:**
-
-* Death time = intensity at which feature merges or fills
-
-**In superlevel filtration:**
-
-* Death time = intensity at which feature merges or fills
+* Features that never die have infinite persistence (MedTDA caps the death at the maximum filtration value)
 
 Persistence
 -----------
@@ -192,16 +168,6 @@ The **persistence** of a feature is its lifespan:
 * **Low persistence** means unstable, possibly noise
 * **Infinite persistence** means feature never disappears
 
-**Filtering Strategy:**
-
-Most applications filter features by persistence:
-
-::
-
-    # Keep only significant features
-    threshold = 0.1
-    significant_features = barcode[barcode[:, 1] - barcode[:, 0] > threshold]
-
 Persistence Computation
 ========================
 
@@ -216,154 +182,36 @@ MedTDA uses **cubical complex** filtrations built directly from image voxels.
 
 **Computational Algorithm:**
 
-MedTDA uses the **standard persistence algorithm** based on boundary matrix reduction:
+Persistent homology is computed by the **standard persistence algorithm** based on boundary matrix reduction:
 
 **Key Steps:**
 
 1. **Build filtered complex:** Construct cubical cells from image voxels, ordered by filtration value
 2. **Construct boundary matrix:** Each column represents a cell, entries encode the boundary operator
-3. **Reduce matrix:** Apply column operations to achieve reduced echelon form
-4. **Extract pairings:** Each zero column pairs with its lowest-one column, encoding birth-death pairs
+3. **Reduce matrix:** Add columns left to right until no two non-zero columns have their lowest one in the same row
+4. **Extract pairings:** A non-zero column j with lowest one in row i pairs cell i (birth) with cell j (death); a cell whose column is zero and that is not paired gives an infinite bar
 5. **Generate barcodes:** Convert matrix pairings to interval representation
 
-**Complexity:** For an n-voxel image:
+**Complexity:** For a complex with n cells (proportional to the number of voxels):
 
 * Time: O(n³) worst case, often much faster in practice
-* Space: O(n²) for storing boundary matrix
+* Space: the boundary matrix is sparse (O(n) entries), but reduction can fill it in to O(n²) in the worst case
 
-**Optimizations:**
-
-* **Clearing optimization:** Skip columns that can't produce new features
-* **Compression:** Exploit cubical structure to reduce memory
-* **Parallel computation:** Process multiple dimensions simultaneously
-
-**Libraries:** MedTDA uses GUDHI (for general complexes) and cripser (optimized for cubical complexes from images).
+**Libraries:** MedTDA computes cubical persistent homology of images with
+cripser (Cubical Ripser), which avoids storing the boundary matrix explicitly
+and uses optimizations such as clearing. GUDHI is used for Rips complexes,
+vectorization and diagram distances.
 
 Multi-Scale Analysis
 ====================
 
-Persistent homology naturally provides multi-scale analysis:
+Intensity Scale
+---------------
 
-Scale Invariance
-----------------
-
-Features are characterized by their persistence, not absolute scale:
-
-* Same topological feature at different image resolutions
-* Robust to imaging parameters
-* Consistent across different scanners/protocols
-
-Hierarchical Structure
-----------------------
-
-Barcodes reveal hierarchical organization:
-
-::
-
-    Long bars = Global, dominant structures
-    Medium bars = Secondary features
-    Short bars = Fine details or noise
-
-Feature Selection by Scale
----------------------------
-
-Choose features at relevant scales:
-
-::
-
-    # Focus on medium-scale features
-    min_persistence = 0.05
-    max_persistence = 0.5
-    
-    medium_scale = barcode[
-        (barcode[:, 1] - barcode[:, 0] >= min_persistence) &
-        (barcode[:, 1] - barcode[:, 0] <= max_persistence)
-    ]
-
-Practical Examples
-==================
-
-Example 1: Tumor Heterogeneity
--------------------------------
-
-Using H0 and H1 to characterize tumor internal structure::
-
-    from medtda import BarcodeExtractor
-    
-    extractor = BarcodeExtractor(
-        filtration_type='sublevel',
-        max_dimension=1
-    )
-    
-    barcodes = extractor.execute(tumor_image)
-    
-    # H0: Number of distinct bright regions
-    h0_persistence = barcodes['H0'][:, 1] - barcodes['H0'][:, 0]
-    n_regions = np.sum(h0_persistence > 0.1)
-    
-    # H1: Number of loop structures
-    h1_persistence = barcodes['H1'][:, 1] - barcodes['H1'][:, 0]
-    n_loops = np.sum(h1_persistence > 0.1)
-    
-    print(f"Tumor has {n_regions} distinct regions and {n_loops} loop structures")
-
-Example 2: Vessel Network Complexity
--------------------------------------
-
-Analyzing vascular topology::
-
-    # Extract vessels (bright on dark background)
-    barcodes = extractor.execute(vessel_image)
-    
-    # H1 features represent loops in vessel network
-    h1_barcode = barcodes['H1']
-    
-    # Network complexity metrics
-    total_loops = len(h1_barcode)
-    persistent_loops = np.sum((h1_barcode[:, 1] - h1_barcode[:, 0]) > 0.15)
-    
-    print(f"Total loops: {total_loops}")
-    print(f"Significant loops: {persistent_loops}")
-
-Example 3: Multi-Dimensional Analysis
---------------------------------------
-
-Complete topological characterization::
-
-    extractor = BarcodeExtractor(max_dimension=2)
-    barcodes = extractor.execute(image_3d)
-    
-    for dim in [0, 1, 2]:
-        barcode = barcodes[f'H{dim}']
-        persistence = barcode[:, 1] - barcode[:, 0]
-        
-        print(f"\nH{dim}:")
-        print(f"  Total features: {len(barcode)}")
-        print(f"  Mean persistence: {persistence.mean():.3f}")
-        print(f"  Max persistence: {persistence.max():.3f}")
-
-Mathematical Formulation
-========================
-
-**Homology Theory:**
-
-* Chain complexes and boundary operators
-* Homology groups: :math:`H_k(X) = \ker(\partial_k) / \text{im}(\partial_{k+1})`
-* Betti numbers: :math:`\beta_k = \text{rank}(H_k(X))`
-
-**Persistence Modules:**
-
-* Functors :math:`F: \mathbb{R} \to \text{Vec}`
-* Persistence diagrams and barcodes
-* Interleaving distance and stability
-
-**Computational Topology:**
-
-* Boundary matrix reduction algorithm
-* Persistent homology computation
-* Complexity analysis
-
-See :doc:`../../references` for recommended reading on these topics.
+Birth, death and persistence are measured in intensity units, so they
+depend on how intensities are scaled. Preprocess all images the same way
+(e.g. the same normalization) so values are comparable across images,
+scanners and protocols.
 
 Connection to Medical Imaging
 ==============================
@@ -373,27 +221,9 @@ Intensity-Based Filtrations
 
 Medical images naturally define filtrations:
 
-* **CT scans:** Hounsfield units define natural thresholds
-* **MRI:** Signal intensities vary with tissue properties
+* **CT scans:** intensities are in Hounsfield units, so a threshold has the same physical meaning across scans
+* **MRI:** intensities are not standardized across scanners, so normalize them first
 * **Microscopy:** Cell/nuclear staining intensities
-
-Feature Interpretation
-----------------------
-
-Persistent features correspond to anatomical structures:
-
-* **H0:** Separate organs, lesions, cells
-* **H1:** Vessel loops, glandular structures, airways
-* **H2:** Cysts, ventricles, air spaces
-
-Quantitative Biomarkers
-------------------------
-
-Persistence-based features as biomarkers:
-
-* Number of persistent features = Structural complexity
-* Maximum persistence = Dominant feature size
-* Persistence distribution = Heterogeneity measure
 
 See Also
 ========

@@ -53,16 +53,19 @@ class Preprocessor:
         Whether to apply normalization.
     normalize_method : {'minmax', 'zscore', 'robust'}, default='minmax'
         Normalization method (only used if normalize=True):
+
         - 'minmax': Scales to [0, 1] range
         - 'zscore': Z-score normalization (mean=0, std=1)
         - 'robust': Robust scaling using quantiles
     normalize_region : {'roi', 'image', 'nonzero'}, default='roi'
         Voxels the normalization statistics are computed from (only used if
         normalize=True):
+
         - 'roi': the ROI of the mask (the whole image without a mask)
         - 'image': the whole image, before cropping (as PyRadiomics)
         - 'nonzero': the non-zero voxels of the whole image, before cropping
           (e.g. the brain of a skull-stripped MRI)
+
         'image' and 'nonzero' keep the contrast between the ROI and the
         tissue around it, which 'roi' removes.
     clip_percentiles : tuple of float, optional
@@ -73,6 +76,7 @@ class Preprocessor:
     background_value : float or None, default=None
         Value to assign to background pixels when a mask is provided.
         If None, automatically determined:
+
         - If normalize=True: -1, or 1 below the floor of the lowest ROI
           value if that is lower (z-score and robust values can be below -1)
         - If normalize=False and 2D: 0

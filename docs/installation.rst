@@ -32,9 +32,9 @@ The following packages are automatically installed with Med-TDA:
 
 * **NumPy** (≥1.21.0) - Numerical computing and array operations
 * **SciPy** (≥1.7.0) - Scientific computing and optimization
-* **GUDHI** (≥3.5.0) - Persistent homology computation
-* **cripser** (≥0.0.32) - Fast cubical complex persistence
-* **SimpleITK** (≥2.1.0) - Medical image I/O and processing (NIfTI, NRRD, MHA, MHD)
+* **GUDHI** (≥3.5.0) [GUDHI]_ - Vectorization, Rips complexes and diagram distances
+* **cripser** (≥0.0.32) - Cubical persistent homology of images
+* **SimpleITK** (≥2.1.0) [SimpleITK]_ - Medical image I/O and processing (NIfTI, NRRD, MHA, MHD, DICOM)
 * **Pillow** (≥9.0.0) - 2D image I/O (PNG, JPG, TIFF)
 * **scikit-image** (≥0.19.0) - Image processing algorithms
 * **scikit-learn** (≥1.0.0) - Machine learning utilities and preprocessing
@@ -71,16 +71,12 @@ If you plan to contribute or run tests:
    git clone https://github.com/dashtiali/medtda.git
    cd medtda
    
-   # Install in development mode with dev dependencies
-   pip install -e .[dev]
+   # Install in development mode with dev and docs dependencies
+   pip install -e .[dev,docs]
 
-This installs additional packages for testing and documentation:
-
-* pytest
-* pytest-cov
-* sphinx
-* sphinx-rtd-theme
-* nbsphinx
+``dev`` installs the testing and code-quality tools (pytest, pytest-cov, pytest-xdist,
+pytest-timeout, black, isort, flake8, mypy, pylint); ``docs`` installs the
+documentation tools (sphinx, sphinx-rtd-theme, sphinx-autodoc-typehints, nbsphinx).
 
 Verify Installation
 ===================
@@ -243,6 +239,8 @@ To update to a specific version:
 .. code-block:: bash
 
    pip install medtda==0.2.0
+
+When upgrading from 0.1, see :ref:`upgrading`.
 
 Uninstallation
 ==============

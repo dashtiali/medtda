@@ -2,7 +2,7 @@
 Vectorization
 ==============
 
-Vectorization converts variable-length persistence barcodes into fixed-length feature vectors suitable for machine learning. This guide covers all 8 vectorization methods available in MedTDA.
+Vectorization converts variable-length persistence barcodes into fixed-length feature vectors suitable for machine learning. MedTDA provides 20 methods; this guide describes the most common ones in detail. Default lengths and parameters of all methods are listed in :doc:`../api/vectorizers`.
 
 Overview
 ========
@@ -24,51 +24,40 @@ Persistence barcodes are sets of (birth, death) pairs with varying sizes across 
 Available Methods
 =================
 
-MedTDA provides 8 vectorization methods:
-
-1. **Persistence Statistics** (``PersStats``) - Statistical summaries
-2. **Betti Curves** (``BettiCurve``) - Betti numbers over filtration
-3. **Persistence Images** (``PersImage``) - 2D histogram representation
-4. **Persistence Landscapes** (``PersLandscape``) - Functional representation
-5. **Persistence Silhouettes** (``PersSilhouette``) - Average landscape
-6. **Entropy Summary** (``EntropySummary``) - Information-theoretic features
-7. **Lifespan Curves** (``PersLifespan``) - Distribution of lifespans
-8. **Tropical Coordinates** (``PersTropicalCoordinates``) - Tropical algebra
-
-Method Comparison
------------------
+Methods are selected by name (``vectorization_method``), either as the PascalCase alias
+used in this guide or as the function name (e.g. ``'betti_curve'``).
 
 .. list-table::
    :header-rows: 1
-   :widths: 30 20 50
+   :widths: 24 52 24
 
-   * - Method
-     - Speed
-     - Features
-   * - Persistence Stats
-     - Fast
-     - 38/dim (named dict)
-   * - Betti Curves
-     - Medium
-     - resolution/dim (default: 100)
-   * - Persistence Images
-     - Medium
-     - resolution²/dim (default: 400)
-   * - Persistence Landscapes
-     - Medium
-     - num_landscapes × resolution/dim (default: 500)
-   * - Persistence Silhouettes
-     - Medium
-     - resolution/dim (default: 100)
-   * - Entropy Summary
-     - Fast
-     - resolution/dim (default: 100)
-   * - Lifespan Curves
-     - Medium
-     - resolution/dim (default: 100)
-   * - Tropical Coordinates
-     - Slow
-     - 7/dim
+   * - Group
+     - Methods
+     - Dataset-level input
+   * - Statistics
+     - ``PersStats``
+     -
+   * - Curves
+     - ``BettiCurve``, ``PersLandscape``, ``PersSilhouette``, ``EntropySummary``,
+       ``PersLifespan``, ``PersCurve``, ``EulerCharacteristicCurve``
+     - range
+   * - Images
+     - ``PersImage``
+     - range
+   * - Coordinates
+     - ``PersTropicalCoordinates``, ``CarlssonCoordinates``, ``ComplexPolynomial``,
+       ``TopologicalVector``
+     -
+   * - Learned
+     - ``Atol``, ``TemplateFunction``, ``AdaptiveTemplate``, ``PersBoW``,
+       ``StablePersBoW``, ``PersVLAD``, ``StablePersVLAD``
+     - fitted model
+
+Methods marked *range* or *fitted model* need values learned from a dataset to make
+features comparable across images; see `Fitting on Training Data`_.
+
+All methods take milliseconds per barcode; run time is dominated by the
+persistent homology computation.
 
 Persistence Statistics
 ======================
@@ -91,39 +80,31 @@ Features Extracted
 
 For each homology dimension (H₀, H₁, H₂), computes **38 features**:
 
-**Birth time statistics (8):**
-   * Mean, std, min, max, median, 25th percentile, 75th percentile, IQR
-
-**Death time statistics (8):**
-   * Mean, std, min, max, median, 25th percentile, 75th percentile, IQR
-
-**Lifespan statistics (8):**
-   * Mean, std, min, max, median, 25th percentile, 75th percentile, IQR
-
-**Midpoint statistics (8):**
-   * Mean, std, min, max, median, 25th percentile, 75th percentile, IQR
-   * Midpoint = (birth + death) / 2
+**Birth, death, midpoint and lifespan statistics (4 × 9 = 36):**
+   * Mean, std, median, IQR, range, and 10th, 25th, 75th and 90th percentiles
+   * Midpoint = (birth + death) / 2; lifespan = death − birth
 
 **Count (1):** Number of persistence pairs
 
 **Entropy (1):** Persistent entropy
-
-**Additional statistics (4):** Mean/std of 2nd birth and 2nd death
 
 **Example output:**
 
 .. code-block:: python
 
    {
-       'PersStats_H0_mean': 0.523,
-       'PersStats_H0_std': 0.142,
-       'PersStats_H0_min': 0.001,
-       'PersStats_H0_max': 0.987,
-       # ... 24 more features for H0
-       'PersStats_H1_mean': 0.234,
-       # ... 28 features for H1
-       # ... 28 features for H2 (if max_dimension=2)
+       'PersStats_H0_births_mean': 0.523,
+       'PersStats_H0_births_std': 0.142,
+       'PersStats_H0_births_median': 0.498,
+       # ... 33 more features for H0, ending with
+       'PersStats_H0_count': 112,
+       'PersStats_H0_entropy': 3.91,
+       'PersStats_H1_births_mean': 0.234,
+       # ... 38 features for H1
+       # ... 38 features for H2 (3D images)
    }
+
+``persistence_stats`` uses each barcode on its own, so it needs no fitting.
 
 Betti Curves
 ============
@@ -152,7 +133,7 @@ Features Extracted
 
 For each homology dimension, creates a curve with ``resolution`` points.
 
-* 3 dimensions × 100 points = **300 features** (default)
+* 3 dimensions (3D image) × 100 points = **300 features** (default)
 * Captures how the number of topological features evolves
 
 **Example:** With resolution=100:
@@ -160,9 +141,9 @@ For each homology dimension, creates a curve with ``resolution`` points.
 .. code-block:: python
 
    {
-       'BettiCurve_H0_f0': 0.0,
-       'BettiCurve_H0_f1': 1.2,
-       'BettiCurve_H0_f2': 2.5,
+       'BettiCurve_H0_f0': 1,
+       'BettiCurve_H0_f1': 7,
+       'BettiCurve_H0_f2': 13,
        # ... 97 more points for H0
        'BettiCurve_H1_f0': 0.0,
        # ... 100 points for H1
@@ -197,7 +178,7 @@ Usage
    extractor.set_vectorization_params(
        'PersImage',
        resolution=20,        # Grid size (default)
-       bandwidth=0.1         # Gaussian smoothing (default)
+       bandwidth=0.2         # Gaussian smoothing (default; 'auto' = one pixel)
    )
    
    features = extractor.execute(image, mask)
@@ -282,7 +263,7 @@ Parameters
 Persistence Silhouettes
 =======================
 
-Weighted average of persistence landscapes (simpler than full landscapes).
+Weighted average of the tent functions of the bars, with weight (death − birth)^weight (Chazal et al., 2014).
 
 Usage
 -----
@@ -312,7 +293,7 @@ Single silhouette function per dimension.
 Entropy Summary
 ===============
 
-Information-theoretic measures of barcode complexity.
+Entropy summary function: at each filtration value, the entropy contribution of the bars alive at that value.
 
 Usage
 -----
@@ -330,12 +311,12 @@ Features Extracted
 
 For each homology dimension, computes ``resolution`` features (default: 100).
 
-**Small feature vector** per dimension.
+* **100 features per dimension** (default resolution)
 
 Lifespan Curves
 ===============
 
-Distribution of persistence values (lifespans).
+Lifespan curve: at each filtration value, the sum of the lifespans of the bars alive at that value.
 
 Usage
 -----
@@ -356,14 +337,12 @@ Usage
 Features Extracted
 ------------------
 
-Histogram of persistence values.
-
 * **100 features per dimension** (default resolution)
 
 Tropical Coordinates
 ====================
 
-Tropical algebra representation (advanced).
+Tropical coordinates (Kališnik, 2019): 7 tropical polynomial functions of the lifespans.
 
 Usage
 -----
@@ -375,8 +354,6 @@ Usage
    )
    
    features = extractor.execute(image, mask)
-
-**Note:** Slower computation, specialized use.
 
 Using Multiple Methods
 =======================
@@ -399,6 +376,64 @@ Combine methods for comprehensive feature sets:
 
 Features are combined with prefixes indicating method and dimension.
 
+Fitting on Training Data
+========================
+
+Curves and images sample a grid over the filtration values. For features to be
+comparable, all images must use the same grid, so the range is a property of the dataset,
+not of a single image. Likewise, the learned methods use a model (cluster centres,
+templates, a codebook) fitted on a collection of barcodes.
+
+``fit()`` computes both from the training images (``fit_barcodes()`` from precomputed
+barcodes); ranges and models you set yourself are kept:
+
+.. code-block:: python
+
+   extractor = FeatureExtractor(
+       normalize=True,
+       vectorization_method=['BettiCurve', 'PersImage', 'Atol'],
+   )
+   extractor.fit(train_images, train_masks)
+
+   train_features = [extractor.execute(i, m) for i, m in zip(train_images, train_masks)]
+   test_features = [extractor.execute(i, m) for i, m in zip(test_images, test_masks)]
+
+Fit on the training set only: fitting on all data lets test images influence the
+features. Without fitting, each image is vectorized on its own range or model (with a
+warning), so features are not comparable across images.
+
+The ranges can also be set directly:
+
+.. code-block:: python
+
+   extractor.set_vectorization_params('BettiCurve', sample_range=(0.0, 1.0))
+   extractor.set_vectorization_params('PersImage', im_range=(0.0, 1.0, 0.0, 1.0))
+
+To reuse learned models later, save them:
+
+.. code-block:: python
+
+   extractor.save_fitted_models('fitted_models.pkl')
+   # in another session, with the same settings
+   extractor.load_fitted_models('fitted_models.pkl')
+
+.. warning::
+   ``load_fitted_models`` reads a pickle file, which can run arbitrary code.
+   Only load files you created or obtained from a trusted source.
+
+In the command line, ranges and models are fitted automatically in batch mode
+(``--fit-split`` restricts fitting to the training rows); see :doc:`../cli`.
+
+Random Seeds
+------------
+
+Methods with a random step (clustering in ``Atol``, ``AdaptiveTemplate`` and the
+BoW / VLAD methods) use ``random_state`` (default ``1``), so results are reproducible:
+
+.. code-block:: python
+
+   extractor = FeatureExtractor(vectorization_method='Atol', random_state=42)
+
 Example Workflow
 ================
 
@@ -420,23 +455,26 @@ Example Workflow
        ]
    )
    
-   # 2. Process dataset
+   # 2. Fit dataset-level ranges on the training images only
+   extractor.fit(train_images, train_masks)
+
+   # 3. Process dataset
    results = []
    for case in dataset:
        features = extractor.execute(case['image'], case['mask'])
        features['label'] = case['label']
        results.append(features)
    
-   # 3. Prepare for ML
+   # 4. Prepare for ML
    df = pd.DataFrame(results)
    X = df.drop('label', axis=1)
    y = df['label']
    
-   # 4. Standardize
+   # 5. Standardize
    scaler = StandardScaler()
    X_scaled = scaler.fit_transform(X)
    
-   # 5. Train classifier
+   # 6. Train classifier
    clf = RandomForestClassifier()
    clf.fit(X_scaled, y)
 

@@ -1,0 +1,78 @@
+/* Let table cells (and the code inside them) wrap instead of forcing horizontal scrolling */
+.wy-table-responsive table td,
+.wy-table-responsive table th,
+.wy-table-responsive table td code {
+    white-space: normal;
+}
+.wy-table-responsive table td code {
+    overflow-wrap: anywhere;
+}
+
+/* Teal sidebar header and mobile top bar, to match the logo */
+.wy-side-nav-search,
+.wy-nav-top {
+    background-color: #E6F4F2;
+}
+.wy-side-nav-search {
+    border-bottom: 3px solid #0D9488;
+}
+.wy-side-nav-search > a,
+.wy-side-nav-search .wy-dropdown > a,
+.wy-side-nav-search > div.version,
+.wy-nav-top a,
+.wy-nav-top i {
+    color: #134E4A;
+}
+.wy-side-nav-search input[type="text"] {
+    border-color: #99D5CD;
+}
+
+/* Teal in place of the theme's blue: links, menus, note boxes, signatures */
+.rst-content a,
+.rst-content a code,
+.rst-content a tt,
+.rst-versions a,
+.btn-link,
+.wy-text-info {
+    color: #0D9488;
+}
+.rst-content a:hover {
+    color: #0F766E;
+}
+.rst-content a:visited,
+.btn-link:visited {
+    color: #115E59;
+}
+.wy-menu-vertical a:active,
+.wy-nav .wy-menu-vertical a:hover,
+.wy-dropdown-menu > dd > a:hover,
+.wy-dropdown.wy-dropdown-bubble .wy-dropdown-menu a:hover,
+.wy-tray-container li.wy-tray-item-info {
+    background-color: #0D9488;
+}
+.wy-menu-vertical header,
+.wy-menu-vertical p.caption,
+.wy-nav .wy-menu-vertical header {
+    color: #5EC4B6;
+}
+.btn-info {
+    background-color: #0D9488 !important;
+}
+.rst-content .note,
+.rst-content .seealso,
+.rst-content .wy-alert-info.admonition,
+.wy-alert.wy-alert-info {
+    background: #E6F4F2;
+}
+.rst-content .note .admonition-title,
+.rst-content .seealso .admonition-title,
+.rst-content .wy-alert-info.admonition .admonition-title,
+.wy-alert.wy-alert-info .wy-alert-title {
+    background: #0F766E;
+}
+html.writer-html4 .rst-content dl:not(.docutils) > dt,
+html.writer-html5 .rst-content dl[class]:not(.option-list):not(.field-list):not(.footnote):not(.citation):not(.glossary):not(.simple) > dt {
+    background: #E6F4F2;
+    color: #115E59;
+    border-top-color: #0D9488;
+}

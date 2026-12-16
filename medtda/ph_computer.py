@@ -57,15 +57,18 @@ def compute_ph(
     maxdim : int, optional
         Maximum homology dimension to compute.
         If None (default), automatically determined from image dimensions:
+
         - 2D images: maxdim=1 (compute H0, H1)
         - 3D images: maxdim=2 (compute H0, H1, H2)
         - 4D images: maxdim=3 (compute H0, H1, H2, H3)
     construction : {'T', 'V'}, default='T'
         Type of cubical complex construction:
+
         - 'T': T-construction (default, pixels/voxels as top-cells, 8-neighborhood in 2D)
         - 'V': V-construction (pixels/voxels as 0-cells, 4-neighborhood in 2D)
     filtration : {'sublevel', 'superlevel'}, default='sublevel'
         Filtration type:
+
         - 'sublevel': Standard sublevel set filtration
         - 'superlevel': Superlevel set filtration (image is negated)
     max_value : float, optional

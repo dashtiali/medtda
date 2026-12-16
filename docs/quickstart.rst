@@ -45,9 +45,11 @@ Extract TDA features from a single medical image with a few lines of code:
 .. code-block:: text
 
    Extracted 114 features
-   ['PersStats_H0_mean', 'PersStats_H0_std', 
-    'PersStats_H0_min', 'PersStats_H0_max', 
-    'PersStats_H0_median']
+   ['PersStats_H0_births_mean', 'PersStats_H0_births_std',
+    'PersStats_H0_births_median', 'PersStats_H0_births_iqr',
+    'PersStats_H0_births_range']
+
+(38 features for each of H0, H1 and H2 of a 3D image.)
 
 Working with 2D Images
 ----------------------
@@ -113,10 +115,16 @@ Extract features using multiple vectorization methods simultaneously:
        ]
    )
    
+   # Curves and images need one sampling range for all images:
+   # fit it on the training images first
+   extractor.fit(train_images, train_masks)
+
    features = extractor.execute('image.nii.gz', 'mask.nii.gz')
    print(f"Total features from all methods: {len(features)}")
 
 This combines features from all specified methods into a single dictionary.
+Without ``fit()``, each image is scaled to its own range (with a warning), so features
+are not comparable across images. ``PersStats`` needs no fitting.
 
 Preprocessing Options
 =====================
@@ -229,7 +237,7 @@ Batch Processing
 
 Create a CSV file with your cases:
 
-.. code-block:: csv
+.. code-block:: text
 
    id,image_path,mask_path
    case001,/data/scan1.nii.gz,/data/mask1.nii.gz
@@ -249,6 +257,13 @@ Process all cases:
    # Use all CPU cores
    medtda cases.csv --output-dir ./results --workers -1
 
+Methods that need a dataset-level range or model (e.g. ``betti_curve``, ``atol``) are fitted
+on the batch. Add a ``split`` column to the CSV and fit on the training rows only:
+
+.. code-block:: bash
+
+   medtda cases.csv --output-dir ./results --methods betti_curve atol --fit-split train
+
 Configuration Files
 -------------------
 
@@ -261,7 +276,6 @@ Use YAML configuration files for reproducibility:
      normalize: true
      normalize_method: minmax
      spacing: [1.0, 1.0, 1.0]
-     crop_roi: true
    
    persistent_homology:
      filtration: sublevel
@@ -299,7 +313,7 @@ Batch Processing
 When processing multiple files, MedTDA creates:
 
 * ``batch_features.csv`` - All features combined (one row per case)
-* ``config.yaml`` - Configuration used
+* ``batch_config.yaml`` - Configuration used
 * ``case_id_barcodes.pkl`` - Individual barcodes (if ``--save-barcodes``)
 
 Using Features in Machine Learning
@@ -313,12 +327,14 @@ The extracted features are ready for machine learning:
    from sklearn.ensemble import RandomForestClassifier
    from sklearn.model_selection import train_test_split
    
-   # Load extracted features
+   # Load extracted features (successful cases only)
    features_df = pd.read_csv('batch_features.csv')
-   
-   # Prepare data (assuming you have labels)
-   X = features_df.drop(['id', 'label'], axis=1)
-   y = features_df['label']
+   features_df = features_df[features_df['status'] == 'success']
+
+   # Add your labels (a CSV with columns id, label)
+   data = features_df.merge(pd.read_csv('labels.csv'), on='id')
+   X = data.drop(columns=['id', 'status', 'error_message', 'label'])
+   y = data['label']
    
    # Split data
    X_train, X_test, y_train, y_test = train_test_split(
@@ -348,10 +364,13 @@ Common Next Questions
 =====================
 
 **How do I choose a vectorization method?**
-   See :doc:`user_guide/vectorization` for guidance on selecting methods.
+   See :doc:`user_guide/vectorization` for a description of each method.
 
 **What preprocessing should I use?**
    See :doc:`user_guide/preprocessing` for detailed preprocessing options.
+
+**How do I use colour, H&E or multi-sequence images?**
+   See "Colour and Multi-Channel Images" in :doc:`user_guide/preprocessing`.
 
 **How does persistent homology work?**
    See :doc:`theory/persistent_homology` for TDA background.

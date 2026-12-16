@@ -64,73 +64,6 @@ Process multiple images in a Python loop:
    df.to_csv('batch_features.csv', index=False)
    print(f"\nProcessed {len(results)}/{len(cases)} cases successfully")
 
-With Progress Bar
------------------
-
-Add a progress bar using tqdm:
-
-.. code-block:: python
-
-   from tqdm import tqdm
-   
-   results = []
-   for case in tqdm(cases, desc="Processing images"):
-       try:
-           features = extractor.execute(case['image'], case['mask'])
-           features['id'] = case['id']
-           results.append(features)
-       except Exception as e:
-           tqdm.write(f"Error processing {case['id']}: {e}")
-
-Error Handling
---------------
-
-Comprehensive error handling:
-
-.. code-block:: python
-
-   import traceback
-   
-   results = []
-   errors = []
-   
-   for case in tqdm(cases):
-       try:
-           features = extractor.execute(case['image'], case['mask'])
-           features['id'] = case['id']
-           features['status'] = 'success'
-           results.append(features)
-       
-       except FileNotFoundError as e:
-           errors.append({
-               'id': case['id'],
-               'error': 'File not found',
-               'details': str(e)
-           })
-       
-       except ValueError as e:
-           errors.append({
-               'id': case['id'],
-               'error': 'Invalid input',
-               'details': str(e)
-           })
-       
-       except Exception as e:
-           errors.append({
-               'id': case['id'],
-               'error': 'Processing failed',
-               'details': str(e),
-               'traceback': traceback.format_exc()
-           })
-   
-   # Save results and errors
-   if results:
-       pd.DataFrame(results).to_csv('batch_features.csv', index=False)
-   if errors:
-       pd.DataFrame(errors).to_csv('batch_errors.csv', index=False)
-   
-   print(f"Success: {len(results)}, Errors: {len(errors)}")
-
 Loading Cases from CSV
 -----------------------
 
@@ -139,6 +72,7 @@ Read case list from a CSV file:
 .. code-block:: python
 
    import pandas as pd
+   from tqdm import tqdm
    
    # CSV format:
    # id,image_path,mask_path
@@ -206,6 +140,53 @@ Use multiprocessing for parallel execution:
    # Save results
    pd.DataFrame(results).to_csv('batch_features.csv', index=False)
 
+Training and Test Sets
+----------------------
+
+Curves, persistence images and the learned methods need ranges or models fitted on the
+training images (see :doc:`vectorization`). Fit once, then extract features for both sets:
+
+.. code-block:: python
+
+   train = cases_df[cases_df['split'] == 'train']
+   test = cases_df[cases_df['split'] == 'test']
+
+   extractor = FeatureExtractor(normalize=True,
+                                vectorization_method=['BettiCurve', 'Atol'])
+   extractor.fit(list(train['image_path']), list(train['mask_path']))
+   extractor.save_fitted_models('fitted_models.pkl')   # e.g. for parallel workers
+
+   X_train = pd.DataFrame([extractor.execute(i, m) for i, m in
+                           zip(train['image_path'], train['mask_path'])])
+   X_test = pd.DataFrame([extractor.execute(i, m) for i, m in
+                          zip(test['image_path'], test['mask_path'])])
+
+The pickle file holds the learned models only. In parallel workers, load it with
+``load_fitted_models()`` and set the fitted ranges (read with
+``get_vectorization_params()``) with ``set_vectorization_params()`` before calling
+``execute()``.
+
+Cross-Validation
+----------------
+
+To fit ranges and models inside each cross-validation fold, compute the barcodes once and
+vectorize them with :class:`~medtda.BarcodeVectorizer`, a scikit-learn transformer:
+
+.. code-block:: python
+
+   from sklearn.pipeline import make_pipeline
+   from sklearn.linear_model import LogisticRegression
+   from sklearn.model_selection import cross_val_score
+   from medtda import BarcodeExtractor, BarcodeVectorizer
+
+   extractor = BarcodeExtractor(normalize=True)
+   barcodes = [extractor.execute(i, m) for i, m in
+               zip(cases_df['image_path'], cases_df['mask_path'])]
+
+   model = make_pipeline(BarcodeVectorizer(['PersImage', 'Atol']),
+                         LogisticRegression(max_iter=1000))
+   scores = cross_val_score(model, barcodes, cases_df['label'], cv=5)
+
 Command-Line Batch Processing
 ==============================
 
@@ -216,7 +197,7 @@ CSV Input Format
 
 Create a CSV file with your cases:
 
-.. code-block:: csv
+.. code-block:: text
 
    id,image_path,mask_path
    case001,/data/scans/patient001.nii.gz,/data/masks/patient001.nii.gz
@@ -228,8 +209,11 @@ Create a CSV file with your cases:
 
 * Must have ``id`` and ``image_path`` columns
 * ``mask_path`` is optional (can be empty)
-* Paths can be absolute or relative
+* Paths can be absolute or relative; relative paths are resolved from the folder where
+  ``medtda`` is run, not from the CSV file's folder
 * CSV file can have additional columns (ignored)
+* An optional ``split`` column selects the training rows for fitting (``--fit-split train``);
+  see "Fitting on Training Data" in :doc:`../cli`
 
 Basic Batch Processing
 -----------------------
@@ -243,7 +227,7 @@ Process all cases sequentially:
 This processes each case one by one and saves:
 
 * ``batch_features.csv`` - All features combined
-* ``config.yaml`` - Configuration used
+* ``batch_config.yaml`` - Configuration used
 
 Parallel Processing
 -------------------
@@ -274,10 +258,10 @@ Add preprocessing options:
 
 .. code-block:: bash
 
-   medtda cases.csv --output-dir ./results --workers 4 \\
-       --normalize --normalize-method minmax \\
-       --spacing 1.0 1.0 1.0 \\
-       --crop-roi --roi-padding 2 \\
+   medtda cases.csv --output-dir ./results --workers 4 \
+       --normalize --normalize-method minmax \
+       --spacing 1.0 1.0 1.0 \
+       --crop-roi --roi-padding 2 \
        --verbose
 
 With Multiple Vectorization Methods
@@ -287,8 +271,8 @@ Specify multiple methods:
 
 .. code-block:: bash
 
-   medtda cases.csv --output-dir ./results --workers 4 \\
-       --normalize \\
+   medtda cases.csv --output-dir ./results --workers 4 \
+       --normalize \
        --methods persistence_stats betti_curve entropy_summary
 
 Save Barcodes
@@ -298,7 +282,7 @@ Save persistence barcodes for each case:
 
 .. code-block:: bash
 
-   medtda cases.csv --output-dir ./results --workers 4 \\
+   medtda cases.csv --output-dir ./results --workers 4 \
        --normalize --save-barcodes
 
 Creates files:
@@ -330,99 +314,24 @@ Using Configuration Files
 
 Save processing parameters in a YAML file for reproducibility.
 
-Create Configuration File
---------------------------
-
-.. code-block:: yaml
-
-   # config.yaml
-   preprocessing:
-     normalize: true
-     normalize_method: minmax
-     spacing: [1.0, 1.0, 1.0]
-     crop_roi: true
-     roi_padding: 2
-     window: null
-     background_value: null
-     label: 1
-   
-   persistent_homology:
-     filtration: sublevel
-     construction: T
-     max_dimension: 2
-   
-   vectorization:
-     methods:
-       - persistence_stats
-       - betti_curve
-       - entropy_summary
-     save_barcodes: false
-   
-   parallel:
-     workers: 4
-   
-   output:
-     output_dir: ./results
-     verbose: true
-     quiet: false
-
-Use Configuration File
-----------------------
-
 .. code-block:: bash
 
    # Use config file
    medtda cases.csv --config config.yaml
-   
+
    # Override specific parameters
    medtda cases.csv --config config.yaml --workers 8 --verbose
 
-**Priority:** CLI arguments > config file > defaults
-
-Benefits of Config Files
-------------------------
-
-* **Reproducibility** - Same parameters across runs
-* **Documentation** - Self-documenting processing pipeline
-* **Easy sharing** - Share exact processing parameters
-* **Version control** - Track parameter changes
-* **Batch consistency** - Ensure all images processed identically
+**Priority:** CLI arguments > config file > defaults. See
+:doc:`../cli` (*Configuration Files*) for the full YAML format.
 
 Output Organization
 ===================
 
-Batch Processing Outputs
--------------------------
-
-After batch processing, the output directory contains:
-
-.. code-block:: text
-
-   results/
-   ├── batch_features.csv      # All features (one row per case)
-   ├── config.yaml              # Configuration used
-   ├── case001_barcodes.pkl     # Barcodes (if --save-barcodes)
-   ├── case002_barcodes.pkl
-   └── ...
-
-batch_features.csv Format
---------------------------
-
-The output CSV includes:
-
-.. code-block:: csv
-
-   id,status,error_message,PersStats_H0_mean,PersStats_H0_std,...
-   case001,success,,0.523,0.142,...
-   case002,success,,0.487,0.156,...
-   case003,error,File not found,,,
-
-Columns:
-
-* ``id`` - Case identifier
-* ``status`` - 'success' or 'error'
-* ``error_message`` - Error details (if failed)
-* Feature columns - All extracted features
+The output directory holds ``batch_features.csv`` (one row per case, starting
+with the columns ``id``, ``status`` and ``error_message``), ``batch_config.yaml``
+and, if requested, per-case barcodes. See :doc:`../cli` (*Output Files*) for the
+complete list.
 
 Loading Results
 ---------------
@@ -497,11 +406,11 @@ Optimize for large batches:
 
 .. code-block:: bash
 
-   # Use moderate workers (avoid memory issues)
-   medtda large_cases.csv --workers 4 --output-dir ./results \\
-       --max-dimension 1 \\         # Skip H2 to save memory
-       --spacing 2.0 2.0 2.0 \\     # Downsample to save time
-       --crop-roi --roi-padding 1   # Reduce image size
+   # Moderate workers (avoid memory issues), skip H2, downsample, crop
+   medtda large_cases.csv --workers 4 --output-dir ./results \
+       --max-dimension 1 \
+       --spacing 2.0 2.0 2.0 \
+       --crop-roi --roi-padding 1
 
 Monitoring Progress
 -------------------
@@ -511,7 +420,7 @@ For long-running batches:
 .. code-block:: bash
 
    # Run with verbose output and redirect to log
-   medtda cases.csv --workers 8 --output-dir ./results --verbose \\
+   medtda cases.csv --workers 8 --output-dir ./results --verbose \
        2>&1 | tee processing.log
    
    # Monitor progress in another terminal
@@ -608,7 +517,6 @@ Example Complete Workflow
    preprocessing:
      normalize: true
      spacing: [1.0, 1.0, 1.0]
-     crop_roi: true
    persistent_homology:
      filtration: sublevel
      max_dimension: 2
@@ -619,11 +527,11 @@ Example Complete Workflow
    EOF
    
    # 3. Test on first case
-   head -2 cases.csv | tail -1 > test_case.csv
+   head -2 cases.csv > test_case.csv   # header + first case
    medtda test_case.csv --config config.yaml --output-dir ./test --verbose
    
    # 4. Process full batch in parallel
-   medtda cases.csv --config config.yaml --output-dir ./results \\
+   medtda cases.csv --config config.yaml --output-dir ./results \
        --workers 8 --verbose
    
    # 5. Check results

@@ -17,8 +17,8 @@ pip install medtda
 
 ## Supported Image Formats
 
-- **2D Images:** PNG, JPG, JPEG, TIFF, TIF, BMP
-- **3D/4D Medical Images:** NIfTI (.nii, .nii.gz), NRRD (.nrrd), MetaImage (.mha, .mhd)
+- **2D Images:** PNG, JPG, JPEG, TIFF, TIF, BMP, PGM
+- **3D/4D Medical Images:** NIfTI (.nii, .nii.gz), NRRD (.nrrd), MetaImage (.mha, .mhd), DICOM (.dcm, .dicom, or a series directory)
 - **Mask Support:** Single-label and multi-label segmentation masks in any supported format
 
 ## Feature Extraction
@@ -44,15 +44,17 @@ features = extractor.execute(
 # features is a dictionary of TDA feature vectors ready for ML
 ```
 
-**Available Vectorization Methods:**
-- `persistence_stats`: Statistical summaries (mean, std, min, max, percentiles)
+**Available Vectorization Methods** (20 in total; the main ones are):
+- `persistence_stats`: Statistical summaries of births, deaths, midpoints and lifespans (mean, std, median, IQR, range, percentiles), plus bar count and entropy
 - `betti_curve`: Betti number curves over filtration values
 - `persistence_image`: 2D histogram representation of persistence diagrams
 - `persistence_landscape`: Persistence landscape functions
 - `entropy_summary`: Entropy-based statistical features
 - `persistence_silhouette`: Silhouette representation
-- `persistence_lifespan`: Lifespan distribution features
+- `persistence_lifespan`: Lifespan curve (sum of lifespans of bars alive at each value)
 - `persistence_tropical_coordinates`: Tropical algebra coordinates
+
+Other methods include template functions, ATOL, persistence bag-of-words/VLAD, Carlsson coordinates, complex polynomials and Euler characteristic curves. Grid-based methods (e.g. `betti_curve`, `persistence_image`) should be fitted on the training images with `extractor.fit(images, masks)` so all images share one grid.
 
 You can use multiple vectorization methods simultaneously:
 
@@ -72,7 +74,7 @@ The **Preprocessor** class handles medical image preprocessing independently. Us
 - **Resampling:** Resample 3D/4D images to target voxel spacing (e.g., isotropic resolution)
 - **Windowing:** Apply intensity windowing (center/width) for CT images
 - **Normalization:** Normalize intensity values (minmax, z-score, or robust scaling)
-- **Masking:** Apply binary or multi-label masks with configurable background values
+- **Masking:** Apply binary or multi-label masks; voxels outside the mask are set to a background value below the ROI range
 - **ROI Cropping:** Automatically crop to region of interest with padding to reduce computation
 
 ```python
@@ -121,14 +123,14 @@ barcodes = extractor.execute(
 ```
 
 **Homology Dimensions:**
-- **H0:** Connected components (captures regions and holes)
+- **H0:** Connected components (separate regions)
 - **H1:** Loops and tunnels (1-dimensional holes)
 - **H2:** Voids and cavities (2-dimensional holes, 3D only)
 - **H3:** 3-dimensional voids (4D images only)
 
 ## Visualization
 
-MedTDA provides 8 plotting functions for visualizing persistence barcodes:
+MedTDA provides plotting functions for visualizing persistence barcodes:
 
 ```python
 from medtda.plotting import plot_persistence_diagram, plot_barcode, plot_betti_curve
@@ -152,6 +154,7 @@ plot_betti_curve(barcodes)
 - `plot_lifespan`: Lifespan distribution curves
 - `plot_silhouette`: Persistence silhouette visualization
 - `plot_tropical_coordinates`: Tropical coordinate bar charts
+- `plot_feature_locations`: Locations of topological features on the image
 
 All plots support multiple homology dimensions, custom color palettes, and seaborn styling.
 
@@ -179,8 +182,8 @@ features, barcodes = extractor.execute(
 )
 
 # 3. Use features for machine learning
-print(features.keys())  # Dictionary of feature vectors
-# Example output: ['PersStats_H0_mean', 'PersStats_H0_std', ...]
+print(features.keys())  # Flat dictionary of feature values
+# Example output: ['persistence_stats_H0_births_mean', 'persistence_stats_H0_births_std', ...]
 
 # 4. Optional: Visualize barcodes
 from medtda.plotting import plot_persistence_diagram
@@ -198,7 +201,7 @@ If you use MedTDA in your research, please cite:
 ```bibtex
 @software{medtda2026,
   title = {Med-TDA: Medical Imaging Topological Data Analysis Tool},
-  author = {Dashti A. Ali, Amber L. Simpson},
+  author = {Ali, Dashti A. and Simpson, Amber L.},
   year = {2026},
   url = {https://github.com/dashtiali/medtda}
 }
@@ -207,4 +210,4 @@ If you use MedTDA in your research, please cite:
 ## Acknowledgments
 
 - Persistent homology computation powered by [cripser](https://github.com/shizuo-kaji/CubicalRipser_3dim)
-- Vectorization methods based on [GUDHI](https://gudhi.inria.fr/)
+- Several vectorization methods and diagram distances use [GUDHI](https://gudhi.inria.fr/)

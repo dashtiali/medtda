@@ -90,8 +90,8 @@ Process only the region of interest::
 
 1. Loads image and mask
 2. Crops to liver bounding box (with 5-pixel padding)
-3. Applies mask (sets background to 0)
-4. Normalizes intensities
+3. Normalizes intensities (using ROI voxels)
+4. Sets voxels outside the mask to a background value below the ROI range
 5. Computes persistent homology
 6. Returns feature vector
 
@@ -150,15 +150,56 @@ For microscopy or 2D radiographs::
 
     from medtda import FeatureExtractor
     
-    # 2D images → only H0 and H1 dimensions available
+    # 2D images → only H0 and H1 (max_dimension is set from the image)
     extractor = FeatureExtractor(
-        max_dimension=1,  # H0 and H1 only
         normalize=True
     )
     
     features = extractor.execute('microscopy_image.png')
     
     print("2D image processed - H0 and H1 features extracted")
+
+H&E Histology (Colour)
+----------------------
+
+Separate the haematoxylin and eosin stains and process each channel::
+
+    from medtda import FeatureExtractor
+
+    extractor = FeatureExtractor(
+        normalize=True,
+        channel_mode='hed',
+        channel_names=['H', 'E']
+    )
+    features = extractor.execute('tile.png', 'nuclei_mask.png')
+
+    h_features = {k: v for k, v in features.items() if '_H_' in k}
+
+Without ``channel_mode``, colour images are converted to grey.
+
+DICOM Series
+------------
+
+Pass the folder of a DICOM series (or a single ``.dcm`` file); CT values are in
+Hounsfield units::
+
+    extractor = FeatureExtractor(
+        window=(40, 400),
+        normalize=True
+    )
+    features = extractor.execute('data/ct_series/', 'data/liver_mask.nii.gz')
+
+Multi-Sequence MRI
+------------------
+
+Pass a mapping of sequence name to image, with one mask::
+
+    extractor = FeatureExtractor(normalize=True, spacing=(1.0, 1.0, 1.0))
+    features = extractor.execute(
+        {'T1': 't1.nii.gz', 'T2': 't2.nii.gz', 'FLAIR': 'flair.nii.gz'},
+        'tumour_mask.nii.gz'
+    )
+    # 'PersStats_T1_H0_...', 'PersStats_T2_H0_...', 'PersStats_FLAIR_H0_...'
 
 NumPy Arrays
 ------------
@@ -218,7 +259,7 @@ Filter Barcodes by Persistence
 
     import numpy as np
     
-    # Get barcodes
+    # Get barcodes (extractor from above, with return_barcodes=True)
     _, barcodes = extractor.execute('image.nii.gz')
     
     # Filter H1 features
@@ -249,7 +290,7 @@ Single Method
     features = extractor.execute('image.nii.gz')
     
     # features is a dict with keys like 'PersImage_H0_f0', 'PersImage_H0_f1', etc.
-    print(f\"Extracted {len(features)} persistence image features\")
+    print(f"Extracted {len(features)} persistence image features")
 
 Multiple Methods
 ----------------
@@ -270,7 +311,7 @@ Multiple Methods
     features = extractor.execute('image.nii.gz')
     
     # features is a flat dict with all method features combined
-    # Keys: 'PersStats_H0_mean', 'BettiCurve_H0_f0', 'PersImage_H0_f0', ...
+    # Keys: 'PersStats_H0_births_mean', 'BettiCurve_H0_f0', 'PersImage_H0_f0', ...
     stats_features = {k: v for k, v in features.items() if k.startswith('PersStats')}
     betti_features = {k: v for k, v in features.items() if k.startswith('BettiCurve')}
     pi_features = {k: v for k, v in features.items() if k.startswith('PersImage')}
@@ -282,9 +323,9 @@ Multiple Methods
 
 ::
 
-    PersStats features: 26
-    BettiCurve features: 200
-    PersImage features: 800
+    PersStats features: 114
+    BettiCurve features: 300
+    PersImage features: 1200
 
 Configure Method Parameters
 ----------------------------
@@ -325,9 +366,8 @@ Example 1: CT Liver Analysis
     from medtda.loaders import load_image, load_mask
     import numpy as np
     
-    # Load data
+    # Load data (to inspect only)
     image, img_meta = load_image('liver_ct.nii.gz')
-    mask, mask_meta = load_mask('liver_segmentation.nii.gz')
     
     print(f"Image shape: {image.shape}")
     print(f"Image spacing: {img_meta.get('spacing')}")
@@ -336,7 +376,7 @@ Example 1: CT Liver Analysis
     extractor = FeatureExtractor(
         # CT-specific preprocessing
         spacing=(1.0, 1.0, 1.0),      # Resample to isotropic
-        window=(40, 400),              # Soft tissue window
+        window=(40, 400),              # Soft tissue window (center, width)
         normalize=True,
         normalize_method='robust',
         
@@ -352,8 +392,8 @@ Example 1: CT Liver Analysis
         vectorization_method='PersImage'
     )
     
-    # Extract features
-    features = extractor.execute(image, mask)
+    # Extract features (pass file paths: resampling needs the file's spacing)
+    features = extractor.execute('liver_ct.nii.gz', 'liver_segmentation.nii.gz')
     
     # features is a flat dict: {'PersImage_H0_f0': ..., 'PersImage_H1_f0': ..., ...}
     feature_vector = np.array(list(features.values()))
@@ -374,7 +414,7 @@ Example 2: Brain MRI Tumor Classification
     extractor = FeatureExtractor(
         # Preprocessing
         normalize=True,
-        normalize_method='zscore',  # Good for MRI
+        normalize_method='zscore',
         crop_to_roi=True,
         
         # Use multiple methods for classification
@@ -392,7 +432,7 @@ Example 2: Brain MRI Tumor Classification
     )
     
     # features is a flat dict with all method features combined
-    # Keys: 'PersStats_H0_mean', 'BettiCurve_H0_f0', 'PersImage_H0_f0', ...
+    # Keys: 'PersStats_H0_births_mean', 'BettiCurve_H0_f0', 'PersImage_H0_f0', ...
     all_features = np.array(list(features.values()))
     
     print(f"Combined feature vector: {len(all_features)} dimensions")
@@ -402,6 +442,7 @@ Example 3: Microscopy Image Analysis
 
 ::
 
+    import numpy as np
     from medtda import FeatureExtractor
     from medtda.loaders import load_image
     
@@ -411,7 +452,6 @@ Example 3: Microscopy Image Analysis
     # Configure for 2D
     extractor = FeatureExtractor(
         normalize=True,
-        max_dimension=1,  # Only H0 and H1 for 2D
         filtration_type='sublevel',
         vectorization_method='PersImage',
         return_barcodes=True
@@ -438,7 +478,7 @@ Example 4: Quick Feature Inspection
     extractor = FeatureExtractor(
         normalize=True,
         max_dimension=1,  # Faster
-        vectorization_method='PersStats'  # Fastest
+        vectorization_method='PersStats'
     )
     
     features = extractor.execute('scan.nii.gz')
@@ -446,8 +486,8 @@ Example 4: Quick Feature Inspection
     # Access named statistics directly
     print("Quick topology summary:")
     print(f"  H0 features detected: {features.get('PersStats_H0_count', 'N/A')}")
-    print(f"  H0 mean persistence: {features.get('PersStats_H0_mean', 'N/A')}")
-    print(f"  H0 max persistence: {features.get('PersStats_H0_max', 'N/A')}")
+    print(f"  H0 mean persistence: {features.get('PersStats_H0_lifespans_mean', 'N/A')}")
+    print(f"  H0 90th pct persistence: {features.get('PersStats_H0_lifespans_p90', 'N/A')}")
 
 Using with Machine Learning
 ============================
@@ -467,6 +507,10 @@ Scikit-learn Integration
         normalize=True,
         vectorization_method='PersImage'
     )
+    
+    # PersImage needs a shared grid across images (fit before extracting;
+    # in a real study, fit on the training split only)
+    extractor.fit([image_path for image_path, _ in training_data])
     
     # Process training data
     X = []
@@ -524,14 +568,16 @@ Tips and Best Practices
        print(f"Value range: [{image.min()}, {image.max()}]")
        print(f"Spacing: {metadata.get('spacing')}")
 
-5. **Start with Fast Methods**
+5. **Start with H0 and H1**
 
    ::
 
        # For initial exploration
        extractor = FeatureExtractor(
            max_dimension=1,  # Skip H2
-          vectorization_method='PersStats'  # Fastest
+           vectorization_method='PersStats'
+       )
+
 Common Pitfalls
 ===============
 
@@ -541,7 +587,7 @@ Common Pitfalls
 
     # Wrong: mask doesn't match image
     features = extractor.execute('image.nii.gz', 'wrong_mask.nii.gz')
-    # Error: ValueError: Image and mask shapes don't match
+    # Raises ValueError: shapes don't match
 
     # Fix: Verify compatibility
     from medtda.loaders import load_image, load_mask, validate_compatibility
@@ -555,12 +601,13 @@ Common Pitfalls
 ::
 
     # If ROI is too small or homogeneous
+    extractor = FeatureExtractor(return_barcodes=True)
     features, barcodes = extractor.execute(image, mask)
     
     # Check for empty barcodes
     for dim, barcode in barcodes.items():
         if len(barcode) == 0:
-            print(f"Warning: No H{dim} features detected")
+            print(f"Warning: No {dim} features detected")
 
 **Issue: Memory Error on Large Images**
 
@@ -576,16 +623,12 @@ Common Pitfalls
     
     # Solution 3: Process 2D slices instead
 
-Next Steps
-==========
+See Also
+========
 
 * :doc:`advanced_preprocessing` - More preprocessing control
 * :doc:`batch_workflow` - Process multiple images
 * :doc:`../user_guide` - Complete user guide
-
-See Also
-========
-
 * :doc:`../quickstart` - Quick start guide
 * :doc:`../api/featureextractor` - FeatureExtractor API
 * :doc:`../user_guide/vectorization` - Vectorization methods guide

@@ -582,17 +582,19 @@ def persistence_stats(barcode):
     Returns
     -------
     dict
-        Feature dictionary with 38 statistical features:
-        ['births_mean', 'births_std', 'births_median', 'births_iqr', 'births_range', 'births_p10',
-         'births_p25', 'births_p75', 'births_p90', 'deaths_mean', 'deaths_std', 'deaths_median',
-         'deaths_iqr', 'deaths_range', 'deaths_p10', 'deaths_p25', 'deaths_p75', 'deaths_p90',
-         'midpoints_mean', 'midpoints_std', 'midpoints_median', 'midpoints_iqr', 'midpoints_range',
-         'midpoints_p10', 'midpoints_p25', 'midpoints_p75', 'midpoints_p90', 'lifespans_mean',
-         'lifespans_std', 'lifespans_median', 'lifespans_iqr', 'lifespans_range', 'lifespans_p10',
-         'lifespans_p25', 'lifespans_p75', 'lifespans_p90', 'count', 'entropy']
+        Feature dictionary with 38 statistical features::
+
+            ['births_mean', 'births_std', 'births_median', 'births_iqr', 'births_range', 'births_p10',
+             'births_p25', 'births_p75', 'births_p90', 'deaths_mean', 'deaths_std', 'deaths_median',
+             'deaths_iqr', 'deaths_range', 'deaths_p10', 'deaths_p25', 'deaths_p75', 'deaths_p90',
+             'midpoints_mean', 'midpoints_std', 'midpoints_median', 'midpoints_iqr', 'midpoints_range',
+             'midpoints_p10', 'midpoints_p25', 'midpoints_p75', 'midpoints_p90', 'lifespans_mean',
+             'lifespans_std', 'lifespans_median', 'lifespans_iqr', 'lifespans_range', 'lifespans_p10',
+             'lifespans_p25', 'lifespans_p75', 'lifespans_p90', 'count', 'entropy']
     Notes
     -----
     Features include (in order):
+
     - Birth stats: mean, std, median, IQR, range, percentiles (10,25,75,90)
     - Death stats: mean, std, median, IQR, range, percentiles (10,25,75,90)
     - Midpoint stats: mean, std, median, IQR, range, percentiles (10,25,75,90)

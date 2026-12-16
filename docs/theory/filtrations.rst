@@ -42,8 +42,6 @@ Think of a filtration as a movie showing structure appearing/disappearing:
 2. Gradually add pixels/voxels based on intensity
 3. End with the complete image
 
-**Analogy:** Watching a photograph develop in a darkroom - structure emerges gradually.
-
 Building Filtrations from Images
 =================================
 
@@ -58,12 +56,6 @@ Sublevel Filtration
 2. Gradually increase threshold
 3. Add pixels as threshold increases
 4. End with all pixels
-
-**Use Cases:**
-
-* Dark features on bright background
-* Vessels in angiography (low intensity)
-* Air in CT scans (dark regions)
 
 **In MedTDA:**
 
@@ -86,13 +78,6 @@ Superlevel Filtration
 3. Add pixels as threshold decreases
 4. End with all pixels
 
-**Use Cases:**
-
-* Bright features on dark background
-* Contrast-enhanced regions (high intensity)
-* Bright lesions in MRI
-* Enhanced tumors in CT
-
 **In MedTDA:**
 
 ::
@@ -103,24 +88,41 @@ Superlevel Filtration
 Choosing Filtration Direction
 ------------------------------
 
-.. list-table::
-   :widths: 40 30 30
-   :header-rows: 1
+Neither filtration is better in general: on medical image ROIs the two
+often give similar results. If unsure, compute both and compare.
 
-   * - Feature Type
-     - Filtration
-     - Example
-   * - Dark on bright background
-     - Sublevel
-     - Blood vessels
-   * - Bright on dark background
-     - Superlevel
-     - Contrast-enhanced lesions
-   * - Both types present
-     - Try both
-     - Mixed tissue types
+Other Scalar Fields
+-------------------
 
-**Tip:** Visualize your image - which features stand out?
+The function :math:`f` need not be the image intensity. Any scalar field on the image grid
+gives a filtration, and each field shows a different aspect of the ROI [Garin2019]_:
+
+* **Gaussian:** the intensity smoothed with a Gaussian of width :math:`\sigma`; several
+  widths give a multi-scale view.
+* **Gradient:** the gradient magnitude :math:`\|\nabla (G_\sigma * I)\|`, large at edges
+  and margins.
+* **Distance:** minus the distance from the ROI boundary. Its sublevel sets are erosions
+  of the mask, so persistent homology describes the shape of the ROI (necks, lobes,
+  holes) rather than its intensities.
+* **Radial:** the distance from a centre point (the ROI centroid by default).
+* **Height:** :math:`\langle x, v \rangle` along a direction :math:`v`, as in the
+  persistent homology transform [Turner2014]_.
+
+Pixels outside the ROI are given the largest value of the field in the ROI (the smallest
+for superlevel filtrations), so they enter last and
+create no features of their own.
+
+Point Clouds and Rips Complexes
+-------------------------------
+
+A different complex can be built from a point cloud :math:`P`: the Vietoris-Rips complex
+at scale :math:`\varepsilon` has a simplex for every set of points with pairwise
+distances at most :math:`\varepsilon`, and increasing :math:`\varepsilon` gives a
+filtration [Edel2010]_. In MedTDA the point clouds are landmark pixels of uniform local
+binary patterns (LBP) [Ojala2002]_: pixels whose 8 neighbours, compared with the centre,
+form a single run of :math:`k` ones starting at position :math:`r`. Each :math:`(k, r)`
+gives one point cloud, which records where a texture pattern occurs. For 3D images the
+LBP is computed on the three orthogonal planes through each voxel [Zhao2007]_.
 
 Cubical Complexes
 =================
@@ -151,9 +153,9 @@ Each pixel/voxel becomes a **top-dimensional cell** - a 2-cube (square) in 2D im
 
 **Properties:**
 
-* More features detected
-* Finer topological detail
-* **Default and recommended method**
+* Lower-dimensional cells (faces, edges, vertices) take the minimum value of the pixels/voxels they touch
+* Pixels touching only at a corner are connected (8-neighbourhood in 2D, 26 in 3D)
+* **Default method**
 
 **In MedTDA:**
 
@@ -168,9 +170,9 @@ Each pixel/voxel becomes a **vertex** (0-cube). Higher-dimensional cells are bui
 
 **Properties:**
 
-* Fewer features detected
-* Coarser topological detail
-* Slightly faster - use when speed is critical
+* Higher-dimensional cells take the maximum value of their vertices
+* Only pixels sharing an edge/face are connected (4-neighbourhood in 2D, 6 in 3D)
+* Similar run time to T-construction
 
 **In MedTDA:**
 
@@ -191,122 +193,40 @@ Comparison
    * - Cells per pixel/voxel
      - One top-cell
      - One vertex
-   * - Feature count
-     - More features
-     - Fewer features
-   * - Detail level
-     - Finer
-     - Coarser
-   * - Computation speed
-     - Slightly slower
-     - Slightly faster
-   * - Recommendation
-     - **Default choice**
-     - Speed-critical applications
+   * - Connectivity (sublevel)
+     - 8-neighbourhood (2D), 26 (3D)
+     - 4-neighbourhood (2D), 6 (3D)
+   * - Default
+     - Yes
+     - No
 
 **Practical Difference:**
 
 ::
 
-    # T-construction: More detailed
+    # The two constructions give different barcodes for the same image
     extractor_t = BarcodeExtractor(construction='T')
     barcodes_t = extractor_t.execute(image)
-    print(f"H1 features: {len(barcodes_t['H1'])}")  # e.g., 47 features
+    print(f"T: {len(barcodes_t['H1'])} H1 features")
     
-    # V-construction: Faster, less detail
     extractor_v = BarcodeExtractor(construction='V')
     barcodes_v = extractor_v.execute(image)
-    print(f"H1 features: {len(barcodes_v['H1'])}")  # e.g., 32 features
-
-Filtration Process
-==================
-
-As we sweep through thresholds during a sublevel filtration:
-
-**H0 (Connected Components):**
-
-* Birth: New component appears
-* Death: Two components merge
-* One component persists forever (infinite persistence)
-
-**H1 (Loops):**
-
-* Birth: Cycle forms
-* Death: Cycle gets filled
-* All H1 features eventually die
-
-**H2 (Voids - 3D only):**
-
-* Birth: Enclosed void forms
-* Death: Void gets filled
-* All H2 features eventually die
-
-Multi-Dimensional Images
-=========================
-
-**2D Images** (H0, H1): H0 captures separate regions/blobs; H1 captures loops and enclosed areas.
-
-::
-
-    extractor = BarcodeExtractor(max_dimension=1)
-    barcodes = extractor.execute(image_2d)
-    h0 = barcodes['H0']  # Connected components
-    h1 = barcodes['H1']  # Loops
-
-**3D Images** (H0, H1, H2): H0 captures separate regions; H1 captures tunnels/loops; H2 captures enclosed voids and cavities.
-
-::
-
-    extractor = BarcodeExtractor(max_dimension=2)
-    barcodes = extractor.execute(image_3d)
-    h0 = barcodes['H0']  # Connected components
-    h1 = barcodes['H1']  # Loops/tunnels
-    h2 = barcodes['H2']  # Voids/cavities
+    print(f"V: {len(barcodes_v['H1'])} H1 features")
 
 Practical Considerations
 =========================
 
-Image Preprocessing
--------------------
-
-Filtrations work best on preprocessed images:
-
-1. **Normalization:** Consistent intensity ranges
-
-::
-
-    from medtda import Preprocessor
-    
-    preprocessor = Preprocessor(
-        normalize=True,
-        normalize_method='robust'
-    )
-    processed = preprocessor.preprocess(image)
-
-2. **Resampling:** Isotropic voxels
-
-::
-
-    preprocessor = Preprocessor(spacing=(1.0, 1.0, 1.0))
-
-3. **Masking:** Focus on region of interest
-
-::
-
-    preprocessor = Preprocessor(crop_to_roi=True)
-
 Computational Complexity
 ------------------------
 
-**Time complexity:** Roughly O(n³) for n³ voxels
-
-**Memory:** Stores cubical complex
+Run time and memory grow with the number of voxels (cripser computes
+cubical PH efficiently; see :doc:`../user_guide/persistent_homology` for
+measured times).
 
 **Tips for large images:**
 
 * Downsample if possible
 * Crop to ROI first
-* Use V-construction for speed
 * Process 2D slices instead of full 3D
 
 Mathematical Foundations
@@ -317,7 +237,8 @@ Cubical Complexes
 
 A **cubical complex** is a collection of elementary cubes (vertices, edges, squares, cubes, etc.) in Euclidean space. Medical images naturally form cubical complexes where pixels/voxels are the top-dimensional cubes.
 
-**Elementary Cubes:** In dimension n, an elementary k-cube is a product:
+**Elementary Cubes:** In dimension n, an elementary k-cube is a product of elementary
+intervals, each either :math:`[a, a+1]` or :math:`[a, a]` with :math:`a` an integer:
 
 .. math::
 
@@ -341,25 +262,19 @@ where exactly k intervals have :math:`a_i < b_i` (non-degenerate) and the rest h
 Filtered Complexes
 ------------------
 
-A **filtration** is an increasing sequence of complexes where each complex is a subcomplex of the next:
-
-.. math::
-
-   X_0 \subseteq X_1 \subseteq X_2 \subseteq \cdots \subseteq X_n
-
-**From Images:** Given a grayscale image I with intensity function f(x), filtrations are built by thresholding:
+Given a grayscale image I with intensity function f(x), filtrations are built by thresholding:
 
 **Sublevel sets:** :math:`X_t = \{x : f(x) \leq t\}`
 
 **Superlevel sets:** :math:`X_t = \{x : f(x) \geq t\}`
 
-**Lower-star filtration:** For cubical complexes, each lower-dimensional cube (edge, vertex) enters the filtration at the minimum intensity of its cofaces (adjacent pixels):
+**T-construction values:** Each lower-dimensional cube (edge, vertex) enters the filtration at the minimum intensity of its cofaces (adjacent pixels):
 
 .. math::
 
    t(\text{cube}) = \min\{f(\text{pixel}) : \text{cube} \in \partial(\text{pixel})\}
 
-This ensures the filtration respects the cubical complex structure.
+This ensures the filtration respects the cubical complex structure. In the V-construction, pixels are vertices and each higher cube takes the maximum of its vertices (the lower-star filtration).
 
 Cubical Homology
 ----------------
@@ -376,13 +291,13 @@ Cubical Homology
 
 This quotient captures:
 
-* **Cycles:** k-dimensional structures with no boundary (:math:`\partial_k = 0`)
+* **Cycles:** k-chains :math:`c` with no boundary (:math:`\partial_k c = 0`)
 * **Boundaries:** k-dimensional structures that are boundaries of (k+1)-structures
 * **Homology classes:** Equivalence classes of cycles that differ by boundaries
 
 **Interpretation:**
 
-* H_0: Connected components (0-cycles not bounding anything)
+* H_0: Connected components (two vertices are homologous exactly when a path joins them)
 * H_1: Loops (1-cycles that don't bound 2-dimensional regions)
 * H_2: Voids (2-cycles that don't bound 3-dimensional volumes)
 
