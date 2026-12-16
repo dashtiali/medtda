@@ -58,9 +58,6 @@ docs = [
     "sphinx-autodoc-typehints>=1.18.0",
     "nbsphinx>=0.8.8",
 ]
-viz = [
-    "plotly>=5.7.0",
-]
 
 [project.urls]
 Homepage = "https://github.com/dashtiali/medtda"

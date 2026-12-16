@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   foreground) instead of `1`, in the API and the CLI, so 0/255 PNG masks work out of the box.
   Multi-label masks are merged unless `label` is set; a one-time warning says so.
 - Importing `medtda` no longer sets the seaborn theme for the whole session.
+- Removed the `viz` extra: it installed plotly, which MedTDA does not use.
 - Vectorization warnings (unset ranges, unfitted models) are shown once per session instead
   of per image; `vectorizers.reset_warnings()` shows them again.
 
