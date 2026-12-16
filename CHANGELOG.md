@@ -7,17 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+### Changed
+- **Behaviour change:** the default mask `label` is now `None` (any non-zero value is
+  foreground) instead of `1`, in the API and the CLI, so 0/255 PNG masks work out of the box.
+  Multi-label masks are merged unless `label` is set; a one-time warning says so.
+- Importing `medtda` no longer sets the seaborn theme for the whole session.
+- Vectorization warnings (unset ranges, unfitted models) are shown once per session instead
+  of per image; `vectorizers.reset_warnings()` shows them again.
+
 ### Added
+- **Dataset-level ranges and fitting.** `sample_range` / `im_range` for the six vectorizers
+  that sample a grid, so all images share one domain; `FeatureExtractor.fit()` /
+  `fit_barcodes()` learn ranges and models on training data; `save_fitted_models()` /
+  `load_fitted_models()`; `bandwidth='auto'` for `persistence_image`. CLI `--sample-range`,
+  `--im-range`, `--fitted-model`, and automatic batch fitting.
+- **Leak-free fitting.** CLI `--fit-split NAME` fits only on CSV rows whose `split` column is
+  NAME (fitting on all rows prints a leakage warning); `BarcodeVectorizer`, a scikit-learn
+  transformer on precomputed barcodes for use in `Pipeline` and cross-validation.
+- **Seeds.** `random_state` (default 1) for every stochastic step; CLI `--random-state`;
+  saved in `batch_config.yaml`.
+- **Per-method parameters** in the CLI config (`vectorization.method_params`), checked against
+  each method's signature and saved with the batch config.
+- **12 new vectorizers (20 in total):** `carlsson_coordinates`, `complex_polynomial`, `atol`,
+  `template_function`, `adaptive_template`, `topological_vector`, `persistence_curve`
+  (9 curves, optional Gaussian smoothing), `euler_characteristic_curve`, `persistence_bow`,
+  `stable_persistence_bow`, `persistence_vlad` and `stable_persistence_vlad`, each with a
+  PascalCase alias.
+- **DICOM:** single files (`.dcm`, `.dicom`) and series directories; warns when a directory
+  holds several series; records the series ID and photometric interpretation.
+- **Spectral features** (`medtda.spectral`): BIG-Laplacian eigenvalues of the ROI across
+  intensity sublevel sets; `spectral_features=True`, CLI `--spectral`.
+- **LBP point clouds** (`medtda.lbp`): Vietoris-Rips persistent homology of uniform-LBP
+  landmarks (LBP-TOP in 3D); `complex_type='lbp_rips'`, CLI `--complex lbp_rips`.
+- **Feature locations** (`medtda.localization`): birth/death coordinates of persistence pairs
+  in the original image, `extract_persistence_pairs()` and `plot_feature_locations()`.
+- **Filtrations beyond intensity** (`medtda.filtrations`): signed distance to the ROI border,
+  gradient magnitude, radial, height and Gaussian-smoothed; `filtrations=[...]`, CLI
+  `--filtrations`.
+- **Euler characteristic** (`medtda.euler`): Euler characteristic curves computed directly
+  from the image and the Euler characteristic transform of the mask; `ect_features=True`,
+  CLI `--ect`.
+- **Diagram distances and kernels** (`medtda.distances`): bottleneck, Wasserstein and sliced
+  Wasserstein distances; sliced Wasserstein, persistence weighted Gaussian, persistence
+  scale-space and persistence Fisher kernels; `DiagramKernel` for
+  `SVC(kernel='precomputed')`.
+- **Colour and multi-channel images** (`medtda.channels`): `channel_mode='rgb'` or `'hed'`
+  (H&E stain separation), multi-sequence images as `{name: path}`; CLI `--channel-mode`,
+  `--channel-names`, `--channel-columns`.
 - `normalize_region` ('roi', 'image', 'nonzero'; CLI `--normalize-region`): the voxels the
   normalization statistics come from. 'image' and 'nonzero' use the whole image before
   cropping (e.g. the brain of a skull-stripped MRI), keeping the contrast between the ROI
   and the tissue around it. The default 'roi' keeps the previous behaviour.
+- `CITATION.cff`.
 
 ### Fixed
+- Loaded fitted-model files are checked to contain fitted models; the docs state that only
+  trusted files may be loaded (pickle).
+- Fitting no longer overwrites user-set ranges or loaded models.
+- Diagram kernels are exact for empty diagrams.
+- HED deconvolution is scaled by the source data type.
+- CT background value for single-slice DICOM images.
 - Automatic background value with z-score or robust normalization: -1 could lie inside the
   ROI values; it is now 1 below the floor of the lowest ROI value when that is below -1
   (min-max is unchanged).
 - `project.license` as an SPDX string (setuptools >= 77), without the deprecated licence classifier.
+
+## [0.1.0] - 2026-08-02
 
 ### Added
 - Initial project structure
