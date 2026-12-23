@@ -9,7 +9,7 @@ on:
 jobs:
   test:
     name: Test (Python ${{ matrix.python-version }})
-    # Linux only: cripser (C++ extension) has no prebuilt wheels for Windows/macOS
+    # Linux only for now; cripser also has prebuilt wheels for Windows/macOS
     runs-on: ubuntu-latest
 
     strategy:
