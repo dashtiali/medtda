@@ -1,0 +1,12 @@
+medtda==0.2.0
+pyradiomics @ git+https://github.com/AIM-Harvard/pyradiomics.git@6a761c4eb01905cfcb1139b0b158547c55edd4df
+SimpleITK
+scikit-learn
+scipy
+pandas
+numpy<2  # PyRadiomics overflows on 8-bit images with numpy 2
+pyyaml
+joblib
+shap
+matplotlib
+openpyxl

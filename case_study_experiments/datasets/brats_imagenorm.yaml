@@ -1,0 +1,45 @@
+# BraTS 2020 (3D brain MRI), HGG vs LGG: as brats.yaml, but Med-TDA normalises over the whole image.
+# One subject per patient; the fixed split is our stratified 80:20 split.
+name: brats_imagenorm
+data_root: /path/to/BraTS2020  # edit this: --data-root of prepare_brats.py
+manifest: manifests/brats.csv
+channels: [t1, t1ce, t2, flair]  # manifest columns; each sequence is one channel
+seed: 42
+
+exclude: []
+
+splits:
+  n_repeats: 20
+  n_folds: 5
+
+tda:
+  extractor:
+    normalize: true  # MRI intensities have no fixed scale: z-score over the whole image
+    normalize_method: zscore
+    normalize_region: image
+    crop_to_roi: true
+    roi_padding: 1
+    label: null  # whole tumour: all segmentation labels (1, 2, 4)
+    filtration_type: sublevel
+    construction: T
+    max_dimension: -1
+  feature_sets:
+    stats:
+      methods: [persistence_stats]
+
+radiomics:
+  mask_column: wt_mask  # the same whole tumour as a binary mask (PyRadiomics takes one label)
+  label: 1
+  settings:  # MRI: z-score normalisation, as recommended for arbitrary intensity units
+    normalize: true
+    normalizeScale: 100
+    binWidth: 5
+    correctMask: true
+  image_types: {Original: {}}
+  feature_classes: null  # null = PyRadiomics default feature classes
+
+model:
+  low_variance_threshold: 0.01
+  correlation_threshold: 0.9
+  c_grid: [0.01, 0.05, 0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0]
+  inner_folds: 5

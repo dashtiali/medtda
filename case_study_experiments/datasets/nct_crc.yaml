@@ -1,0 +1,38 @@
+# NCT-CRC-HE (2D colorectal histopathology), 9 tissue classes.
+# No patient ids, so only the fixed official split is leakage-free: run report, not evaluate.
+name: nct_crc
+data_root: /path/to/NCT-CRC-gray  # edit this: the --out folder of prepare_nct_crc.py
+manifest: manifests/nct_crc.csv
+seed: 42
+
+exclude: []
+
+splits:
+  n_repeats: 20
+  n_folds: 5
+
+tda:
+  extractor:
+    normalize: false
+    crop_to_roi: true
+    roi_padding: 1
+    filtration_type: sublevel
+    construction: T
+    max_dimension: -1
+  feature_sets:
+    stats:
+      methods: [persistence_stats]
+
+radiomics:
+  label: 1
+  settings:  # PyRadiomics defaults, in 2D
+    force2D: true
+    force2Ddimension: 0
+  image_types: {Original: {}}
+  feature_classes: null  # null = PyRadiomics default feature classes
+
+model:
+  low_variance_threshold: 0.01
+  correlation_threshold: 0.9
+  c_grid: [0.01, 0.05, 0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0]
+  inner_folds: 5

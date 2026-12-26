@@ -1,0 +1,38 @@
+# BRACS RoIs (2D histopathology), 3 classes: Benign (N, PB, UDH), Atypical (FEA, ADH), Malignant (DCIS, IC).
+# Grouped by patient; the fixed split is the official one (validation set added to training).
+name: bracs
+data_root: /path/to/BRACS-gray  # edit this: the --out folder of prepare_bracs.py
+manifest: manifests/bracs.csv
+seed: 42
+
+exclude: []
+
+splits:
+  n_repeats: 20
+  n_folds: 5
+
+tda:
+  extractor:
+    normalize: false
+    crop_to_roi: true
+    roi_padding: 1
+    filtration_type: sublevel
+    construction: T
+    max_dimension: -1
+  feature_sets:
+    stats:
+      methods: [persistence_stats]
+
+radiomics:
+  label: 1
+  settings:  # PyRadiomics defaults, in 2D
+    force2D: true
+    force2Ddimension: 0
+  image_types: {Original: {}}
+  feature_classes: null  # null = PyRadiomics default feature classes
+
+model:
+  low_variance_threshold: 0.01
+  correlation_threshold: 0.9
+  c_grid: [0.01, 0.05, 0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0]
+  inner_folds: 5
