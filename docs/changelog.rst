@@ -21,7 +21,7 @@ Releases
      - Date
      - Summary
    * - 0.2.0
-     - 2026-12-16
+     - 2026-12-27
      - 20 vectorization methods; dataset-level ranges and fitting on training data
        (``fit``, ``--fit-split``, ``BarcodeVectorizer``); DICOM files and series;
        filtrations beyond intensity; Euler characteristic curves and transform;
