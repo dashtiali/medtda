@@ -18,7 +18,10 @@
 
 **Med-TDA** is a Python library for extracting Topological Data Analysis (TDA) features from medical images. It provides a complete pipeline from image preprocessing to persistence barcode computation and feature vectorization, designed specifically for medical imaging applications in machine learning and radiomics research.
 
-![Med-TDA pipeline](https://raw.githubusercontent.com/dashtiali/medtda/main/docs/_static/pipeline.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dashtiali/medtda/main/docs/_static/pipeline_dark.png">
+  <img src="https://raw.githubusercontent.com/dashtiali/medtda/main/docs/_static/pipeline.png" alt="Med-TDA pipeline">
+</picture>
 
 ## Installation
 
