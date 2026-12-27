@@ -9,7 +9,7 @@
 [![CI](https://github.com/dashtiali/medtda/actions/workflows/ci.yml/badge.svg)](https://github.com/dashtiali/medtda/actions/workflows/ci.yml)
 [![Documentation](https://readthedocs.org/projects/medtda/badge/?version=latest)](https://medtda.readthedocs.io)
 [![Downloads](https://static.pepy.tech/badge/medtda)](https://pepy.tech/project/medtda)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21766758.svg)](https://doi.org/10.5281/zenodo.21766758)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.21766758-blue.svg)](https://doi.org/10.5281/zenodo.21766758)
 [![License](https://img.shields.io/github/license/dashtiali/medtda.svg)](https://github.com/dashtiali/medtda/blob/main/LICENSE)
 
 **Documentation:** [https://medtda.readthedocs.io](https://medtda.readthedocs.io)
