@@ -1,9 +1,24 @@
+<div align="center">
+
+<img src="https://raw.githubusercontent.com/dashtiali/medtda/main/docs/_static/med_tda.png" alt="Med-TDA logo" width="160">
+
 # Med-TDA: Medical Imaging Topological Data Analysis Tool
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![PyPI version](https://img.shields.io/pypi/v/medtda.svg)](https://pypi.org/project/medtda/)
+[![Python versions](https://img.shields.io/pypi/pyversions/medtda.svg)](https://pypi.org/project/medtda/)
+[![CI](https://github.com/dashtiali/medtda/actions/workflows/ci.yml/badge.svg)](https://github.com/dashtiali/medtda/actions/workflows/ci.yml)
+[![Documentation](https://readthedocs.org/projects/medtda/badge/?version=latest)](https://medtda.readthedocs.io)
+[![Downloads](https://static.pepy.tech/badge/medtda)](https://pepy.tech/project/medtda)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21766758.svg)](https://doi.org/10.5281/zenodo.21766758)
+[![License](https://img.shields.io/github/license/dashtiali/medtda.svg)](https://github.com/dashtiali/medtda/blob/main/LICENSE)
+
+**Documentation:** [https://medtda.readthedocs.io](https://medtda.readthedocs.io)
+
+</div>
 
 **Med-TDA** is a Python library for extracting Topological Data Analysis (TDA) features from medical images. It provides a complete pipeline from image preprocessing to persistence barcode computation and feature vectorization, designed specifically for medical imaging applications in machine learning and radiomics research.
+
+![Med-TDA pipeline](https://raw.githubusercontent.com/dashtiali/medtda/main/docs/_static/pipeline.png)
 
 ## Installation
 
